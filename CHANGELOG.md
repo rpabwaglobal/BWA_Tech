@@ -100,6 +100,31 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 2.10.1
+
+Data: 19/11/2026 · migração de banco: não
+
+> Publicada sozinha sobre a 2.8.2. As versões 2.8.3 a 2.10.0 existiam só na
+> máquina de desenvolvimento e ainda não foram para produção; o número 2.10.1
+> é o mesmo do commit local, para não ter duas versões com o mesmo conteúdo.
+
+- **Chamados de Suporte não somem mais quando o portal limita o login.** O
+  Portal v6, que virou a produção em 19/11/2026, passou a recusar com 429 o
+  login repetido da mesma conta (10 por minuto por e-mail). O BWA Tech entra
+  com uma conta de serviço e, ao levar o 429, tentava logar de novo a cada
+  pedido da tela de Suporte — cada tentativa recusada contava para o limite, e
+  a fila ficava vazia enquanto alguém estivesse olhando para ela.
+- Agora um 429 abre uma espera (o `Retry-After` do portal, ou 60 s; no máximo
+  5 min) em que ninguém tenta logar; a tela mostra que os chamados voltam
+  sozinhos em alguns segundos, com motivo próprio (`portal_login_limitado`) em
+  vez do "verifique a senha" de antes.
+- O token do portal fica guardado até perto de vencer (pelo `exp` do próprio
+  token, no máximo 1 hora), e não mais 4 minutos fixos: bem menos logins.
+- Rotas, formato dos chamados e permissões do portal não mudaram; nada muda no
+  que é gravado aqui.
+
+---
+
 ## 2.8.2
 
 Data: 21/10/2026 · migração de banco: **sim** (`projects.0068`)

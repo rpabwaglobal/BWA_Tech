@@ -188,6 +188,28 @@ def _maybe_broadcast_suporte_event(method: str, path: str, upstream: requests.Re
         logger.exception('Falha ao fazer broadcast do evento %s', event)
 
 
+def _resposta_login_limitado(exc: PortalLoginError) -> Response:
+    """503 de quando o portal recusou o login por excesso de tentativas (429).
+
+    Motivo próprio, e não o `portal_login_failed` genérico: a mensagem de lá manda
+    conferir a senha no servidor, e aqui a senha está certa — é só esperar. O
+    `Retry-After` diz ao cliente quando vale tentar de novo.
+    """
+    espera = max(1, int(round(getattr(exc, 'espera_seg', 0) or 0)))
+    resposta = Response(
+        {
+            'detail': (
+                'O portal está recusando o login do BWA Tech por excesso de tentativas. '
+                f'Os chamados voltam a carregar sozinhos em cerca de {espera} segundos.'
+            ),
+            'reason': 'portal_login_limitado',
+        },
+        status=503,
+    )
+    resposta['Retry-After'] = str(espera)
+    return resposta
+
+
 # Headers da resposta upstream que repassamos ao cliente. Não inclui
 # Content-Length/Transfer-Encoding (Django recalcula), Set-Cookie (cookies do
 # portal não devem vazar pro nosso domínio), Connection (controle de conexão).
@@ -348,6 +370,8 @@ class PortalFormulariosProxyView(APIView):
                 # ali, e abrir o circuito só esconderia o erro real.
                 if getattr(exc, 'de_rede', False):
                     disjuntor.registrar_falha()
+                if getattr(exc, 'limitado', False):
+                    return _resposta_login_limitado(exc)
                 logger.warning('Login no portal falhou: %s', exc)
                 return Response(
                     {
@@ -369,6 +393,8 @@ class PortalFormulariosProxyView(APIView):
                 try:
                     upstream = self._do_request(method, url, request, body=patch_body)
                 except PortalLoginError as exc:
+                    if getattr(exc, 'limitado', False):
+                        return _resposta_login_limitado(exc)
                     logger.warning('Re-login no portal falhou após 401: %s', exc)
                     return Response(
                         {
