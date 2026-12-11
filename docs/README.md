@@ -14,6 +14,10 @@
 > **Escala do que foi mapeado.** 97 mil linhas (42,7k Python + 54k TypeScript),
 > 9 apps Django, 130 migrações, 20 páginas e 75 componentes React.
 
+> **Documentação oficial** (PRD, critérios de aceite, arquitetura, entrega e
+> runbook) fica em [`oficial/`](oficial/README.md) e é a que se atualiza a cada
+> mudança. Este mapeamento não é atualizado junto e defasou em vários pontos.
+
 ---
 
 ## Índice

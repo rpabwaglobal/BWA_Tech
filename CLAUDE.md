@@ -12,7 +12,9 @@ Idioma: **português do Brasil**, em código, comentário, commit e documentaç�
 
 ### 1. Documentação entra no mesmo commit
 
-A documentação oficial vive em `C:\Users\Italo.Martins\Desktop\Docs\bwa-tech\`.
+A documentação oficial vive em `docs/oficial/`, dentro do repositório. (Até
+11/12/2026 ela ficava só em `Desktop\Docs\bwa-tech`, fora do git; aquela cópia
+não é mais atualizada.)
 **Mudou comportamento, tela, regra, endpoint, permissão, dependência, variável
 de ambiente ou procedimento de operação: a documentação é atualizada no MESMO
 commit.**

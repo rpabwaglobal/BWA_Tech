@@ -1,18 +1,22 @@
 ---
 name: documentar-mudanca
-description: Atualiza a documentação oficial do BWA Tech em Desktop/Docs/bwa-tech junto com a mudança. Use SEMPRE antes de commitar qualquer alteração no BWA Tech — mudou comportamento, tela, regra, endpoint, permissão, dependência, variável de ambiente ou procedimento de operação, a documentação entra no MESMO commit. Também use quando pedirem para revisar, conferir ou corrigir a documentação do projeto.
+description: Atualiza a documentação oficial do BWA Tech em docs/oficial junto com a mudança. Use SEMPRE antes de commitar qualquer alteração no BWA Tech — mudou comportamento, tela, regra, endpoint, permissão, dependência, variável de ambiente ou procedimento de operação, a documentação entra no MESMO commit. Também use quando pedirem para revisar, conferir ou corrigir a documentação do projeto.
 ---
 
 # Documentar a mudança, no mesmo commit
 
-A documentação oficial do BWA Tech vive **fora do repositório**, em:
+A documentação oficial do BWA Tech vive **no repositório**, em:
 
 ```
-C:\Users\Italo.Martins\Desktop\Docs\bwa-tech\
+docs/oficial/
 ```
 
-Ela não é gerada — é escrita. E envelhece rápido: a documentação interna do
-repositório (`docs/`) defasou justamente por ser atualizada "depois", e hoje
+Até 11/12/2026 ela ficava só em `Desktop\Docs\bwa-tech`, fora do git — sem
+histórico e sem cópia fora desta máquina. Aquela pasta não é mais atualizada:
+edite só a de `docs/oficial/`.
+
+Ela não é gerada — é escrita. E envelhece rápido: o mapeamento de arquitetura
+(`docs/01-…` a `docs/12-…`) defasou justamente por ser atualizada "depois", e hoje
 afirma coisas que não são mais verdade. Esta skill existe para isso não se
 repetir com a oficial.
 
