@@ -42,6 +42,7 @@ import { cachedFetch, METRICS_BUNDLE_CACHE_KEY } from '@/lib/cachedFetch';
 import { TelaComCarregamento } from '@/components/TelaComCarregamento';
 import { entregueNoPrazo } from '@/lib/prazoDoCard';
 import { chaveDoMes, resumirPontualidade, rotuloDoMes, type ItemPontualidade } from '@/lib/pontualidade';
+import { sprintsDoProjeto } from '@/lib/projetoSprint';
 import { GraficoPontualidade } from '@/components/GraficoPontualidade';
 import { NumeroCrescente } from '@/components/NumeroCrescente';
 
@@ -419,7 +420,9 @@ export default function Metrics() {
         // continuar identificável mesmo sem acesso hoje. O recorte de "quem
         // trabalha" é feito no cliente, por permissão, em `usuariosDoTrabalho`.
         userService.getAll(),
-        projectService.getAll(),
+        // Com os arquivados: o que se arquiva hoje não some das sprints passadas.
+        // Quem decide é `projeto_arquivado` do card, que é o da sprint dele.
+        projectService.getAllComArquivados(),
       ]);
       return { cards: cardsRes, sprints: sprintsRes, users: usersRes, projects: projectsRes };
     };
@@ -510,7 +513,7 @@ export default function Metrics() {
       if (c.status !== CLOSED_STATUS) return false;
       if (!c.finalizado_em) return false;
       if (!c.data_fim) return false;
-      if (isSystemProject(c)) return false;
+      if (isSystemProject(c) || c.projeto_arquivado) return false;
       return visibleProjectIds.has(String(c.projeto));
     });
   }, [cards, visibleProjectIds]);
@@ -531,6 +534,7 @@ export default function Metrics() {
       (c) =>
         c.status === CLOSED_STATUS &&
         !isSystemProject(c) &&
+        !c.projeto_arquivado &&
         visibleProjectIds.has(String(c.projeto)),
     );
 
@@ -1310,21 +1314,21 @@ export default function Metrics() {
       const updated = toTime(project.updated_at) ?? created;
       if (created == null) continue;
       const key = normalizeProjectName(project.nome) || String(project.id);
-      const sprintId = project.sprint != null ? String(project.sprint) : '';
-      const inActiveSprint = !!sprintId && !finalizedSprintIds.has(sprintId);
+      const sprintIds = sprintsDoProjeto(project);
+      const inActiveSprint = sprintIds.some((id) => !finalizedSprintIds.has(id));
       const cur = projectGroups.get(key);
       if (!cur) {
         projectGroups.set(key, {
           name: project.nome,
           firstSeen: created,
           lastSeen: updated ?? created,
-          sprintIds: sprintId ? new Set([sprintId]) : new Set(),
+          sprintIds: new Set(sprintIds),
           isActive: inActiveSprint,
         });
       } else {
         cur.firstSeen = Math.min(cur.firstSeen, created);
         cur.lastSeen = Math.max(cur.lastSeen, updated ?? created);
-        if (sprintId) cur.sprintIds.add(sprintId);
+        sprintIds.forEach((id) => cur.sprintIds.add(id));
         if (inActiveSprint) cur.isActive = true;
       }
     }
@@ -1357,7 +1361,7 @@ export default function Metrics() {
 
     for (const card of cards) {
       // Excluir cards de projetos sistêmicos das métricas de projeto.
-      if (isSystemProject(card)) continue;
+      if (isSystemProject(card) || card.projeto_arquivado) continue;
       if (!cardInPeriod(card)) continue;
       const pid = String(card.projeto);
       const stats =
@@ -1375,7 +1379,7 @@ export default function Metrics() {
     }
 
     const sprintIdsInPeriod = new Set(
-      sprints.filter(sprintOverlapsPeriod).map((s) => s.id)
+      sprints.filter(sprintOverlapsPeriod).map((s) => String(s.id))
     );
 
     let mostCards:
@@ -1401,11 +1405,12 @@ export default function Metrics() {
     for (const project of projects) {
       // Excluir sistêmicos do cálculo de recorrência.
       if (project.is_system || isSpecialProjectName(project.nome)) continue;
-      if (!project.sprint || !sprintIdsInPeriod.has(project.sprint)) continue;
+      const noPeriodo = sprintsDoProjeto(project).filter((id) => sprintIdsInPeriod.has(id));
+      if (noPeriodo.length === 0) continue;
       const key = (project.nome || '').trim().toLowerCase() || project.id;
       const entry =
         byName.get(key) ?? { name: project.nome, sprintIds: new Set<string>() };
-      entry.sprintIds.add(project.sprint);
+      noPeriodo.forEach((id) => entry.sprintIds.add(id));
       byName.set(key, entry);
     }
 

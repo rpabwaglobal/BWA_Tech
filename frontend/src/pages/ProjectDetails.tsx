@@ -148,6 +148,7 @@ import {
 import type { PedidoFeedbackResumo } from '@/services/pedidoFeedbackService';
 import { CardFeedbackSection } from '@/components/CardFeedbackSection';
 import { FeedbackConsolidadoDialog } from '@/components/FeedbackConsolidadoDialog';
+import { dadosBasicosFaltando, NOME_DO_DADO } from '@/lib/camposNovos';
 
 const DEFAULT_PROJECT_STAGES = [
   {
@@ -1499,17 +1500,9 @@ export default function ProjectDetails() {
     // já existiam; quem precisa apontar para o campo na tela precisa da chave.
     const campos: CampoObrigatorio[] = [];
 
-    if (!card.responsavel) {
-      missing.push('desenvolvedor atribuído');
-      campos.push('responsavel');
-    }
-    if (!card.data_inicio) {
-      missing.push('data de início');
-      campos.push('data_inicio');
-    }
-    if (!card.data_fim) {
-      missing.push('prazo de entrega');
-      campos.push('data_fim');
+    for (const campo of dadosBasicosFaltando(card, requiresRequiredData(statusAlvo))) {
+      missing.push(NOME_DO_DADO[campo]);
+      campos.push(campo);
     }
 
     // Campos novos do RF1. Valor ANTIGO (ex.: "Absoluta") conta como pendência:
@@ -2244,6 +2237,13 @@ export default function ProjectDetails() {
   };
 
   const openCreateCardDialog = () => {
+    // Cobre também o atalho `?newCard=1`, que não passa pelo botão.
+    if (project?.arquivado) {
+      setAlertMessage('Projeto arquivado não recebe card novo. Desarquive antes de criar.');
+      setAlertDialogOpen(true);
+      return;
+    }
+
     if (isSupportProject) {
       setAlertMessage('Neste projeto, os cards são criados automaticamente via integração. A criação manual está desabilitada.');
       setAlertDialogOpen(true);
@@ -3041,8 +3041,9 @@ export default function ProjectDetails() {
           <div className="flex items-center gap-2">
             <Archive className="h-4 w-4 shrink-0" />
             <span>
-              Este projeto está <strong>arquivado</strong>. Cards e métricas
-              dele não aparecem em telas operacionais.
+              Este projeto está <strong>arquivado</strong>: não segue para a
+              próxima sprint e não recebe card novo. O que foi concluído
+              continua no histórico.
               {project.arquivado_por_name && (
                 <> Arquivado por {project.arquivado_por_name}
                   {project.arquivado_em && (
@@ -3128,10 +3129,12 @@ export default function ProjectDetails() {
               <div className="flex items-center gap-[8px]">
                 {!isSupportProject && !isMonitoramentoProject && (
                   <>
-                    <Button variant="default" onClick={openCreateCardDialog}>
-                      <Plus className="h-4 w-4 mr-2" />
-                      Criar Card
-                    </Button>
+                    {!project?.arquivado && (
+                      <Button variant="default" onClick={openCreateCardDialog}>
+                        <Plus className="h-4 w-4 mr-2" />
+                        Criar Card
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant={cardSelectionMode ? 'default' : 'outline'}

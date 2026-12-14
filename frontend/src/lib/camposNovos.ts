@@ -24,3 +24,22 @@ export const CAMPOS_NOVOS_VAZIOS: ValoresCamposNovos = {
   data_fim_prevista: '',
   prazo_solicitante: '',
 };
+
+export const NOME_DO_DADO = {
+  responsavel: 'desenvolvedor atribuído',
+  data_inicio: 'data de início',
+  data_fim: 'prazo de entrega',
+} as const;
+
+/**
+ * Responsável, início e prazo são cobrados só nas colunas que os exigem. Os
+ * campos do RF1 têm regra própria (valem em qualquer coluna no card novo), e
+ * por isso não podem arrastar estes três junto.
+ */
+export function dadosBasicosFaltando(
+  card: { responsavel?: unknown; data_inicio?: unknown; data_fim?: unknown },
+  colunaExige: boolean,
+): Array<'responsavel' | 'data_inicio' | 'data_fim'> {
+  if (!colunaExige) return [];
+  return (['responsavel', 'data_inicio', 'data_fim'] as const).filter((campo) => !card[campo]);
+}

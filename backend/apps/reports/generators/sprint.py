@@ -19,6 +19,8 @@ from apps.projects.dev_time_format import format_minutos_uteis, format_segundos_
 
 from .base import BaseReport, FilterDisplay, TableColumn
 from .dev_time_stats import aggregate_dev_time
+from apps.projects.historico_sprint import filtro_de_arquivado
+from apps.projects.models import ProjetoSprint
 from apps.projects.historico_sprint import cards_que_seguiram
 from apps.projects.prazo import entregue_atrasado
 
@@ -39,14 +41,16 @@ class Report(BaseReport):
 
         self.set_progress(10, 'Carregando projetos...')
         projects = list(
-            self.projetos_visiveis().filter(sprint=sprint, arquivado=False, is_system=False)
+            self.projetos_visiveis().filter(
+                filtro_de_arquivado(sprint),
+                pk__in=ProjetoSprint.projetos_de([sprint.pk]), is_system=False)
             .order_by('nome')
         )
 
         project_ids = [p.id for p in projects]
         cards_qs = (
             self.cards_visiveis().select_related('responsavel', 'projeto')
-            .filter(projeto_id__in=project_ids)
+            .filter(projeto_id__in=project_ids, sprint=sprint)
             .order_by('projeto_id', '-finalizado_em', 'data_fim')
         )
         cards = self.paginate_with_progress(

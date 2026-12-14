@@ -30,11 +30,21 @@ def _sprint_is_active(sprint) -> bool:
     return True
 
 
+def _sprint_do(card):
+    """A sprint do card, ou `None` se ela já não existe.
+
+    Apagar a sprint leva os cards junto, e o `post_delete` deles chega aqui
+    depois de a linha da sprint ter saído: `card.sprint` levantaria.
+    """
+    from .models import Sprint
+
+    return Sprint.objects.filter(pk=card.sprint_id).first() if card.sprint_id else None
+
+
 def broadcast_kanban_changed(card, actor_user_id=None) -> None:
     """Invalida widgets (ex.: «Usuários sem card» no dashboard) para clientes
     conectados ao Kanban da sprint em andamento."""
-    projeto = getattr(card, 'projeto', None)
-    sprint = getattr(projeto, 'sprint', None) if projeto else None
+    sprint = _sprint_do(card)
     if not _sprint_is_active(sprint):
         return
 
@@ -78,8 +88,7 @@ def broadcast_card_moved(card, old_status: str, new_status: str, actor_user_id=N
 
     Frontend pode usar `actor_user_id` para anti-eco (ignorar o próprio evento).
     """
-    projeto = getattr(card, 'projeto', None)
-    sprint = getattr(projeto, 'sprint', None) if projeto else None
+    sprint = _sprint_do(card)
     if not _sprint_is_active(sprint):
         return
 

@@ -1146,7 +1146,11 @@ export default function Projects() {
       const result = await projectService.bulkArchive(selectedProjectIds);
       const affected = result.arquivados ?? 0;
       // Update local sem refetch — move dos ativos para arquivados.
-      const movedProjects = projects.filter((p) => selectedProjectIds.includes(String(p.id)));
+      const comTrabalho = result.com_cards_em_aberto ?? [];
+      const arquivados = projects
+        .filter((p) => selectedProjectIds.includes(String(p.id)) && !comTrabalho.includes(p.nome))
+        .map((p) => String(p.id));
+      const movedProjects = projects.filter((p) => arquivados.includes(String(p.id)));
       const nowIso = new Date().toISOString();
       const updatedMoved = movedProjects.map((p) => ({
         ...p,
@@ -1155,11 +1159,18 @@ export default function Projects() {
         arquivado_por: user?.id ?? null,
         arquivado_por_name: user?.first_name || user?.username || null,
       }));
-      setProjects((prev) => prev.filter((p) => !selectedProjectIds.includes(String(p.id))));
+      setProjects((prev) => prev.filter((p) => !arquivados.includes(String(p.id))));
       setArchivedProjects((prev) => [...updatedMoved, ...prev]);
       setArchiveDialogOpen(false);
       exitSelectionMode();
-      reportBulkResult('arquivado(s)', affected, result.requested, result.blocked_system_projects);
+      if (comTrabalho.length > 0) {
+        setAlertMessage(
+          `Não dá para arquivar projeto com card em aberto. Ficaram de fora: ${comTrabalho.join(', ')}.`,
+        );
+        setAlertDialogOpen(true);
+      } else {
+        reportBulkResult('arquivado(s)', affected, result.requested, result.blocked_system_projects);
+      }
     } catch (err: any) {
       setArchiveDialogOpen(false);
       setAlertMessage(

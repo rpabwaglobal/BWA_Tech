@@ -158,8 +158,9 @@ export function QuickCreateCardModal({ isOpen, onClose }: Props) {
     };
   }, [isOpen, selectedSprintId]);
 
-  // A API já devolve só os projetos da sprint pedida (`?sprint=`).
-  const projectsOfSprint = projects;
+  // A API já devolve só os projetos da sprint pedida (`?sprint=`). O
+  // arquivado continua na sprint pelo que já entregou, mas não recebe card.
+  const projectsOfSprint = useMemo(() => projects.filter((p) => !p.arquivado), [projects]);
 
   // Filtros de busca (case-insensitive)
   const filteredSprints = useMemo(() => {

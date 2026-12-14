@@ -858,7 +858,9 @@ class SetorViewSet(viewsets.ModelViewSet):
                 if sprint_ids:
                     result['sprints'] = sprints_moviveis.filter(id__in=sprint_ids).update(setor=setor)
                     # propaga em árvore: projetos e cards seguem a sprint
-                    result['projetos'] = projetos_moviveis.filter(sprint_id__in=sprint_ids).update(setor=setor)
+                    from apps.projects.models import ProjetoSprint
+                    result['projetos'] = projetos_moviveis.filter(
+                        pk__in=ProjetoSprint.projetos_de(sprint_ids)).update(setor=setor)
                     result['cards'] = cards_moviveis.filter(sprint_id__in=sprint_ids).update(setor=setor)
                 if project_ids:
                     result['projetos'] = result.get('projetos', 0) + projetos_moviveis.filter(

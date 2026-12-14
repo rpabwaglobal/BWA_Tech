@@ -17,10 +17,10 @@ import copy
 from collections import defaultdict
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 
 from .models import (
-    CARD_STATUS_FECHADOS, Card, CardAnexo, CardLog, CardSprintHistorico,
+    CARD_STATUS_FECHADOS, Card, CardAnexo, CardLog, ProjetoSprint, CardSprintHistorico,
     KanbanStage, Sprint,
 )
 
@@ -242,18 +242,103 @@ def cards_que_seguiram(cards_visiveis, **filtro):
     return cards
 
 
-def situacoes_de_quem_seguiu(campo):
-    """`{id: [(status, data_fim, finalizado_em)]}` por 'sprint_id' ou 'projeto_id'.
+def apresentar_na_sprint(projetos, sprint):
+    """Os projetos como a `sprint` os mostra (RF9).
+
+    O cadastro é um só e diz onde o projeto está agora; a tela de uma sprint
+    precisa dele com a sprint dela e, se encerrada, com a descrição que tinha
+    então. São objetos só para leitura quando diferem do cadastro.
+    """
+    registros = {}
+    if sprint.finalizada:
+        registros = {r.projeto_id: r for r in ProjetoSprint.objects.filter(sprint=sprint)}
+    projetos = list(projetos)
+    for projeto in projetos:
+        # O de monitoramento de feedback viaja junto sem ser de sprint nenhuma:
+        # segue com a sprint sistêmica dele, e com todos os cards.
+        if projeto.is_system and projeto.sprint and projeto.sprint.is_system:  # sprint-do-projeto: e o proprio projeto
+            continue
+        projeto.sprint_vista = sprint.pk
+        registro = registros.get(projeto.pk)
+        alterado = projeto.sprint_id != sprint.pk or (
+            registro is not None and registro.descricao != projeto.descricao)
+        if not alterado:
+            continue
+        projeto.sprint = sprint  # sprint-do-projeto: apresentação, a pedida
+        if registro is not None:
+            projeto.descricao = registro.descricao
+        projeto.save = _somente_leitura
+    return projetos
+
+
+def filtro_de_arquivado(sprint, arquivado=False):
+    """`Q` dos projetos (não) arquivados NAQUELA sprint.
+
+    Encerrada, vale o registro: arquivar um projeto hoje não o tira das sprints
+    em que ele trabalhou.
+    """
+    if sprint.finalizada:
+        return Q(pk__in=ProjetoSprint.objects.filter(
+            sprint=sprint, arquivado=arquivado).values('projeto_id'))
+    # Aberta: arquivado com card encerrado nela ainda é da sprint.
+    fora = Q(arquivado=True) & ~Q(pk__in=Card.objects.filter(
+        sprint=sprint, status__in=CARD_STATUS_FECHADOS).values('projeto_id'))
+    return fora if arquivado else ~fora
+
+
+def arquivados_em_sprint_encerrada():
+    """`{(projeto_id, sprint_id)}` do que estava arquivado quando a sprint fechou."""
+    return set(ProjetoSprint.objects.filter(arquivado=True, sprint__finalizada=True)
+               .values_list('projeto_id', 'sprint_id'))
+
+
+def _q_pares(pares):
+    condicao = Q(pk__in=[])
+    for projeto_id, sprint_id in pares:
+        condicao |= Q(projeto_id=projeto_id, sprint_id=sprint_id)
+    return condicao
+
+
+def q_fora_do_arquivo():
+    """`Q` de card que o arquivamento do projeto não esconde, fora das sprints
+    encerradas: o projeto está ativo, ou o card já foi encerrado numa sprint
+    que ainda corre (o que foi feito continua contando).
+    """
+    return Q(projeto__arquivado=False) | Q(
+        sprint__finalizada=False, status__in=CARD_STATUS_FECHADOS)
+
+
+def cards_fora_do_arquivo():
+    """Ids (subconsulta) dos cards cujo projeto NÃO estava arquivado na sprint deles.
+
+    O projeto é um só em todas as sprints: arquivá-lo hoje não pode tirar os
+    cards das sprints em que ele trabalhou. Sprint aberta vale
+    `q_fora_do_arquivo`; encerrada, o registro. É o filtro de toda contagem que olha o passado —
+    telas do dia a dia (quadro, prioridades, painel) continuam no estado atual.
+    """
+    return (Card.objects
+            .filter(Q(sprint__finalizada=True) | q_fora_do_arquivo())
+            .exclude(_q_pares(arquivados_em_sprint_encerrada()))
+            .values('pk'))
+
+
+def situacoes_de_quem_seguiu(*campos):
+    """`{chave: [(status, data_fim, finalizado_em, projeto_atual_id)]}`.
+
+    A chave é o valor do campo pedido ('sprint_id'), ou a tupla dos campos
+    ('projeto_id', 'sprint_id').
 
     É o que as contagens precisam somar aos cards que ficaram. Projeto
     arquivado ou de sistema fica de fora, como nas contagens da sprint.
     """
     por_id = defaultdict(list)
     linhas = (passagens()
-              .filter(projeto__arquivado=False, projeto__is_system=False)
-              .values_list(campo, 'status', 'data_fim', 'finalizado_em'))
-    for chave, *situacao in linhas:
-        por_id[chave].append(tuple(situacao))
+              .filter(projeto__is_system=False)
+              .exclude(_q_pares(arquivados_em_sprint_encerrada()))
+              .values_list(*campos, 'status', 'data_fim', 'finalizado_em', 'card__projeto_id'))
+    for linha in linhas:
+        chave = linha[:len(campos)]
+        por_id[chave[0] if len(campos) == 1 else chave].append(tuple(linha[len(campos):]))
     return por_id
 
 

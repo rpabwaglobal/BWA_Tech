@@ -23,6 +23,8 @@ from apps.projects.models import Card, Project, Sprint
 
 from apps.projects.dev_time_format import format_minutos_uteis, format_segundos_corridos
 from apps.projects.historico_sprint import cards_que_seguiram
+from apps.projects.historico_sprint import cards_fora_do_arquivo
+from apps.projects.historico_sprint import arquivados_em_sprint_encerrada
 
 from .base import BaseReport, FilterDisplay, TableColumn
 from ..periodo import fim_do_periodo, inicio_do_periodo
@@ -39,7 +41,7 @@ class Report(BaseReport):
         self.set_progress(5, 'Filtrando cards...')
         qs = (
             self.cards_visiveis().select_related('projeto', 'sprint', 'responsavel')
-            .filter(projeto__arquivado=False, projeto__is_system=False)
+            .filter(pk__in=cards_fora_do_arquivo(), projeto__is_system=False)
             .order_by('-finalizado_em', '-created_at')
         )
 
@@ -119,8 +121,10 @@ class Report(BaseReport):
 
         # Filtrando por sprint, entram os que passaram por ela e seguiram. Os
         # filtros são os mesmos, aplicados ao estado em que o card saiu.
+        arquivados = arquivados_em_sprint_encerrada()
+
         def passa(c):
-            if c.projeto.arquivado or c.projeto.is_system:
+            if (c.projeto.pk, c.sprint_id) in arquivados or c.projeto.is_system:
                 return False
             if project_id and c.projeto.nome != (nome_do_projeto or ''):
                 return False

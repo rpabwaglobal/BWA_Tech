@@ -47,7 +47,7 @@ O que você vê depende das suas **permissões**, não do nome do seu cargo. Car
 | --- | --- |
 | **Painel** | O resumo do dia: o que está em desenvolvimento, quem está sem card, números da sprint |
 | **Sprints** | Criar, editar e finalizar ciclos; ver as planejadas e as encerradas |
-| **Quadro da sprint** | O trabalho do ciclo, com os **projetos como colunas** |
+| **Quadro da sprint** | O trabalho do ciclo, com os **projetos como colunas**. Em **Gerenciar Projetos** se vê quem existia em cada sprint, se arquiva e desarquiva *(dez/2026, ainda não lançado)* |
 | **Projetos** | As demandas a avaliar e todos os projetos, incluindo arquivados |
 | **Quadro do projeto** | Os cards do projeto, com as **etapas como colunas**, arrastáveis |
 | **Prioridades** | O que é prioridade da semana e do dia; o **Daily Mode** conduz a reunião |

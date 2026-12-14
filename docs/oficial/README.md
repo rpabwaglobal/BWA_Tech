@@ -15,7 +15,7 @@
 | **Banco / mídia**                | Postgres 16.6 (container `db`) + volume Docker `backend_media` (FileSystemStorage)       |
 | **Automação**                    | Celery worker + beat (alertas de prazo, fechamento de sprint e de semana, feedbacks)     |
 | **Permissão**                    | Catálogo próprio — `view_content` é o piso de leitura; ver *Como acessar*                |
-| **Versão desta doc**             | escrita sobre a **v3.0.1**                                            |
+| **Versão desta doc**             | escrita sobre a **v4.0.0**                                            |
 | **Última atualização deste doc** | 2026-12-14 (mudanças do PRD de dez/2026 descritas como *não lançadas*)                   |
 
 ---
@@ -24,7 +24,7 @@
 
 O trabalho da BWA é organizado em **Sprint → Projeto → Card**, e o peso está nas pontas. A **sprint** é o ciclo e a autoridade de setor. O **card** é a unidade real: tem status, prazo, responsável, histórico e métricas de tempo. O **projeto**, no meio, é essencialmente uma pasta — `Project.status` existe no modelo e nada no produto o move.
 
-Quem entra cai no **painel**, com o que está em desenvolvimento e quem está sem card. O quadro da sprint mostra **os projetos como colunas**; o quadro do projeto mostra **as etapas do kanban como colunas**, com cards arrastáveis. Quando uma sprint é finalizada, o trabalho pendente é **replicado para a sprint seguinte**, levando consigo links, anexos e compartilhamentos.
+Quem entra cai no **painel**, com o que está em desenvolvimento e quem está sem card. O quadro da sprint mostra **os projetos como colunas**; o quadro do projeto mostra **as etapas do kanban como colunas**, com cards arrastáveis. Quando uma sprint é finalizada, o trabalho pendente **segue para a sprint seguinte** no mesmo card e no mesmo projeto, e a sprint encerrada continua mostrando como terminou *(dez/2026, ainda não lançado)*.
 
 Em volta desse núcleo há seis frentes com regras próprias: **Prioridades** (da semana e do dia, esta com um *Daily Mode* que conduz a reunião uma pessoa por vez), **Feedbacks** pós-entrega (link público anônimo, promovido automaticamente aos 30 dias), **Suporte** (os chamados nascem num portal externo; o BWA Tech só os recebe por proxy), **Geek Day**, **Score** e **Demandas/Sugestões**.
 

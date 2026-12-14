@@ -1161,6 +1161,11 @@ class ColunaPertenceAoProjetoTests(APITestCase):
         Card.objects.create(nome='Card que atravessa', projeto=self.projeto_a,
                             status='backlog', criado_por=self.admin)
 
+        # Só há clone quando a sprint de destino já tem um cadastro de mesmo
+        # nome; senão o próprio projeto avança, com as colunas dele.
+        Project.objects.create(
+            nome='Projeto A', sprint=self.sprint_nova, setor=self.projeto_a.setor)
+
         finalizar_sprint_replicacao(self.sprint, criado_por_user=self.admin)
 
         novo_projeto = Project.objects.get(nome='Projeto A', sprint=self.sprint_nova)

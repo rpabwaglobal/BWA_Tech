@@ -173,7 +173,7 @@ cd backend && DOTENV_OVERRIDE=false DB_NAME=test_alvo python manage.py test apps
 
 Há migrações que alteram dados existentes (avisos antigos marcados como lidos, grupos do Geek Day unidos, projetos renomeados, criados e com donos). **Faça backup do banco antes.**
 
-1. Backup do banco de produção.
+1. Backup do banco de produção, **antes de subir o container**: ele migra sozinho ao iniciar, e a migração `0083` junta os cadastros de projeto **sem volta** (só restaurando o backup).
 2. Publicar e aplicar as migrações. A carga dos donos cria os projetos que faltam **só se houver exatamente uma sprint em andamento**; publique com a sprint aberta.
 3. Reiniciar o worker e o beat do Celery (avisos de prazo e listas do Portal).
 4. Montar o histórico de sprints (abaixo).

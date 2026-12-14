@@ -133,15 +133,27 @@ def _cards_compartilhados(setores_ids, nivel=None):
 
 
 def _projetos_visiveis_ids(setores_ids):
-    """Projetos que o usuário enxerga: dos seus setores, compartilhados com
-    ele, ou dentro de uma sprint compartilhada (a cascata)."""
+    """Projetos cujos cards o usuário herda INTEIROS: dos seus setores ou
+    compartilhados com ele. A sprint emprestada não entra aqui — o projeto
+    atravessa as sprints, e ela só empresta os cards dela (`_q_herdados`)."""
     from apps.projects.models import Project
 
     condicao = Q(setor_id__in=setores_ids) | Q(pk__in=_projetos_compartilhados(setores_ids))
+    return set(Project.objects.filter(condicao).values_list('id', flat=True))
+
+
+def _q_herdados(setores_ids, prefixo=''):
+    """Cards que chegam por herança: do projeto ou da sprint emprestada."""
+    condicao = Q(**{f'{prefixo}projeto_id__in': _projetos_visiveis_ids(setores_ids)})
     sprints = _sprints_compartilhadas(setores_ids)
     if sprints:
-        condicao |= Q(sprint_id__in=sprints)
-    return set(Project.objects.filter(condicao).values_list('id', flat=True))
+        condicao |= Q(**{f'{prefixo}sprint_id__in': sprints})
+    return condicao
+
+
+def _projetos_das_sprints(sprint_ids):
+    from apps.projects.models import ProjetoSprint
+    return ProjetoSprint.projetos_de(sprint_ids)
 
 
 def scope_sprints(qs, user):
@@ -164,7 +176,7 @@ def scope_projects(qs, user):
     return qs.filter(
         Q(setor_id__in=setores)
         | Q(pk__in=_projetos_compartilhados(setores))
-        | Q(sprint_id__in=_sprints_compartilhadas(setores))
+        | Q(pk__in=_projetos_das_sprints(_sprints_compartilhadas(setores)))
     )
 
 
@@ -179,7 +191,7 @@ def scope_cards(qs, user):
     return qs.filter(
         Q(setor_id__in=setores)
         | Q(pk__in=_cards_compartilhados(setores))
-        | Q(projeto_id__in=_projetos_visiveis_ids(setores))
+        | _q_herdados(setores)
     )
 
 
@@ -194,7 +206,7 @@ def scope_card_scores(qs, user):
     return qs.filter(
         Q(card__setor_id__in=setores)
         | Q(card_id__in=_cards_compartilhados(setores))
-        | Q(card__projeto_id__in=_projetos_visiveis_ids(setores))
+        | _q_herdados(setores, 'card__')
     )
 
 
@@ -214,7 +226,7 @@ def scope_weekly_priorities(qs, user):
     return qs.filter(
         Q(card__setor_id__in=setores)
         | Q(card_id__in=_cards_compartilhados(setores))
-        | Q(card__projeto_id__in=_projetos_visiveis_ids(setores))
+        | _q_herdados(setores, 'card__')
     )
 
 
@@ -251,10 +263,8 @@ def _niveis_que_alcancam(obj, setores_ids):
         encontrados = niveis(CardCompartilhamento, card_id=obj.pk)
         if obj.projeto_id:
             encontrados += niveis(ProjectCompartilhamento, project_id=obj.projeto_id)
-            sprint_id = (Project.objects.filter(pk=obj.projeto_id)
-                         .values_list('sprint_id', flat=True).first())
-            if sprint_id:
-                encontrados += niveis(SprintCompartilhamento, sprint_id=sprint_id)
+        if obj.sprint_id:
+            encontrados += niveis(SprintCompartilhamento, sprint_id=obj.sprint_id)
         return encontrados
     if isinstance(obj, ChamadoSuporte):
         return niveis(ChamadoCompartilhamento, chamado_id=obj.pk)
@@ -325,7 +335,7 @@ def scope_card_logs(qs, user):
     return qs.filter(
         Q(card__setor_id__in=setores)
         | Q(card_id__in=_cards_compartilhados(setores))
-        | Q(card__projeto_id__in=_projetos_visiveis_ids(setores))
+        | _q_herdados(setores, 'card__')
     )
 
 
@@ -357,7 +367,7 @@ def scope_events(qs, user):
     return qs.filter(
         Q(card__setor_id__in=setores)
         | Q(card_id__in=_cards_compartilhados(setores))
-        | Q(card__projeto_id__in=_projetos_visiveis_ids(setores))
+        | _q_herdados(setores, 'card__')
     )
 
 
@@ -377,7 +387,7 @@ def scope_card_anexos(qs, user):
     return qs.filter(
         Q(card__setor_id__in=setores)
         | Q(card_id__in=_cards_compartilhados(setores))
-        | Q(card__projeto_id__in=_projetos_visiveis_ids(setores))
+        | _q_herdados(setores, 'card__')
     )
 
 
@@ -399,7 +409,7 @@ def scope_card_pins(qs, user):
     return qs.filter(
         Q(card__setor_id__in=setores)
         | Q(card_id__in=_cards_compartilhados(setores))
-        | Q(card__projeto_id__in=_projetos_visiveis_ids(setores))
+        | _q_herdados(setores, 'card__')
     )
 
 
@@ -420,7 +430,7 @@ def scope_card_date_change_requests(qs, user):
     return qs.filter(
         Q(card__setor_id__in=setores)
         | Q(card_id__in=_cards_compartilhados(setores))
-        | Q(card__projeto_id__in=_projetos_visiveis_ids(setores))
+        | _q_herdados(setores, 'card__')
     )
 
 
@@ -447,7 +457,7 @@ def scope_card_reopen_requests(qs, user):
     return qs.filter(
         Q(card__setor_id__in=setores)
         | Q(card_id__in=_cards_compartilhados(setores))
-        | Q(card__projeto_id__in=_projetos_visiveis_ids(setores))
+        | _q_herdados(setores, 'card__')
     )
 
 
@@ -543,7 +553,8 @@ def projetos_editaveis(user):
     return Project.objects.filter(
         Q(setor_id__in=setores)
         | Q(pk__in=_projetos_compartilhados(setores, nivel=ACESSO_EDICAO))
-        | Q(sprint_id__in=_sprints_compartilhadas(setores, nivel=ACESSO_EDICAO))
+        | Q(pk__in=_projetos_das_sprints(
+            _sprints_compartilhadas(setores, nivel=ACESSO_EDICAO)))
     )
 
 

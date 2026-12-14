@@ -16,6 +16,7 @@ from django.utils import timezone
 from apps.projects.models import Card, CardArea
 
 from apps.projects.dev_time_format import format_minutos_uteis, format_segundos_corridos
+from apps.projects.historico_sprint import cards_fora_do_arquivo
 
 from .base import BaseReport, FilterDisplay, TableColumn
 from .dev_time_stats import accumulate_card_dev_time, bucket_averages, _new_bucket
@@ -40,7 +41,7 @@ class Report(BaseReport):
 
         base = (
             self.cards_visiveis().select_related('projeto', 'sprint', 'responsavel')
-            .filter(projeto__arquivado=False, projeto__is_system=False)
+            .filter(pk__in=cards_fora_do_arquivo(), projeto__is_system=False)
         )
 
         # Entregues atrasados — regra em `apps/projects/prazo.py`

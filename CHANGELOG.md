@@ -100,6 +100,34 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 4.0.0
+
+Data: 14/12/2026 · migração de banco: **sim** (`projects.0082` e `0083`; a `0083` **não volta**: faça backup antes de subir os containers)
+
+**Muda o jeito de trabalhar**
+
+- **Cada projeto passa a ser um só.** O mesmo cadastro segue de uma sprint para
+  a outra até ser arquivado, concluído ou não; a virada não cria mais cópias, e
+  os cadastros repetidos são juntados na atualização. As sprints encerradas
+  continuam mostrando os projetos, cards e totais que tinham.
+- **Arquivar é recusado enquanto houver card em aberto**, e a tela diz quais
+  projetos ficaram de fora. Desarquivado, o projeto volta na sprint em andamento.
+- **Projeto arquivado não recebe card novo nem tem card reaberto.** O que foi
+  concluído na sprint atual continua nela e contando.
+
+**Novo**
+
+- **Gerenciar Projetos**, nos Atalhos Rápidos da sprint: quem existia em cada
+  sprint, os arquivados, arquivar e desarquivar.
+- Na tela da sprint, as colunas vão do projeto com mais cards para o com menos.
+
+**Corrigido**
+
+- Criar card não exige mais a data de início numa coluna que não a pede.
+- Arquivar um projeto hoje não muda contagens, métricas nem relatórios das
+  sprints encerradas.
+- Emprestar uma sprint a outro setor mostra só os cards daquela sprint.
+
 ## 3.0.1
 
 Data: 14/12/2026 · migração de banco: **sim** (`projects.0079` a `0081`)

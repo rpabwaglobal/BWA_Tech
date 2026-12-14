@@ -78,12 +78,13 @@ class SprintDoCardTests(APITestCase):
         self.assertIn('projeto', campos)  # a mudança aconteceu e foi registrada...
         self.assertFalse({c for c in campos if 'sprint' in c})  # ...uma vez só
 
-    def test_apagar_a_sprint_nao_apaga_o_card_pela_coluna_nova(self):
-        """`SET_NULL`: a coluna nova não pode virar um segundo caminho de CASCADE.
-        (O projeto continua cascateando, e leva o card junto — isso é de antes.)"""
-        campo = Card._meta.get_field('sprint')
-        from django.db.models import SET_NULL
-        self.assertIs(campo.remote_field.on_delete, SET_NULL)
+    def test_apagar_a_sprint_apaga_os_cards_dela(self):
+        """O projeto agora sobrevive à sprint apagada (volta à anterior), então
+        é a coluna do card que leva os cards dela — como antes, quando eles
+        iam junto com o projeto criado pela virada."""
+        card = self._card(self.p1)
+        self.s1.delete()
+        self.assertFalse(Card.objects.filter(pk=card.pk).exists())
 
     def test_salvar_so_o_projeto_tambem_grava_a_sprint(self):
         card = self._card(self.p1)
@@ -106,7 +107,7 @@ class NinguemPerguntaASprintAoProjetoTests(SimpleTestCase):
 
     def test_nenhuma_leitura_chega_a_sprint_do_card_pelo_projeto(self):
         apps = Path(__file__).resolve().parents[1]
-        antigo = re.compile(r'projeto__sprint|\b(card|c)\.projeto\.sprint')
+        antigo = re.compile(r'(?<!do_)projeto__sprint(?!s_do_projeto)|\b(card|c)\.projeto\.sprint')
         achados = [
             f'{arquivo.relative_to(apps)}:{n}'
             for arquivo in apps.rglob('*.py')

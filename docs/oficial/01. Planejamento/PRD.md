@@ -138,17 +138,27 @@ O detalhamento e os porquês estão em [`../02. Desenvolvimento/Arquitetura e De
 
 ### O card na virada da sprint *(mudou em dez/2026, ainda não lançado)*
 
-**O card é um só.** O pendente é **movido** para a sprint de destino, com o mesmo número: timeline, comentários, links, anexos, compartilhamentos, pontuação, itens fixados e pedidos de mudança de data continuam nele. Antes a virada criava uma cópia, e cada relação nova do card podia ficar para trás sem aviso.
+**O card é um só.** O pendente é **movido** para a sprint de destino, com o mesmo número, e **o projeto vai junto, sem cadastro novo** (o projeto é um só em todas as sprints, e criar um de nome já existente traz o mesmo, com o histórico). O card concluído fica na sprint em que foi concluído, dentro do mesmo projeto: timeline, comentários, links, anexos, compartilhamentos, pontuação, itens fixados e pedidos de mudança de data continuam nele. Antes a virada criava uma cópia, e cada relação nova do card podia ficar para trás sem aviso.
 
 **A sprint fechada não muda.** No fechamento o sistema registra, de cada card, o status, o responsável, a prioridade e as datas. A sprint encerrada continua mostrando e contando quem passou por ela, no estado em que saiu, só para leitura. O card guarda o histórico das sprints por onde passou.
 
 **Entregas não mudam.** A entrega conta na sprint em que o card está quando é concluído; quem seguiu adiante não tinha sido concluído, então não há contagem em dobro. Reabrir um card concluído o leva para a sprint em andamento, e o registro da sprint em que concluiu permanece.
 
+**O projeto segue de sprint em sprint até ser arquivado**, concluído ou não. Arquivar exige nenhum card em aberto nas sprints abertas; desarquivar traz o projeto de volta a partir da sprint em andamento.
+
+**Arquivar é não seguir adiante, sem apagar o que foi feito.** O projeto continua, marcado como arquivado, na sprint aberta em que tem card concluído ou inviabilizado, e esses cards seguem contando na sprint, no painel, nas métricas e nos relatórios. Ele não vai para a próxima sprint. Enquanto arquivado, não recebe card novo, não tem card reaberto e não tem reabertura aprovada.
+
+Na tela da sprint, as colunas vão do projeto com mais cards naquela sprint para o com menos; empate segue o nome.
+
+**Gerenciar Projetos**, nos Atalhos Rápidos da sprint, tem as abas *Todos* (os projetos que existiam na sprint escolhida, inclusive os arquivados depois, marcados com "Arquivado em") e *Arquivados*, com busca por nome. Arquivar e desarquivar pedem a permissão de ações em massa em projetos; o **+ Projeto** segue a mesma regra do botão da tela. Projetos de sistema não aparecem.
+
+**Arquivar um projeto hoje não muda o passado:** as sprints encerradas continuam contando e listando o que ele fez nelas. **Emprestar uma sprint a outro setor** mostra os cards daquela sprint, não os das outras do mesmo projeto.
+
 **Consequência:** telas que apontam para o card (por exemplo, prioridades de semanas passadas) mostram o estado **atual** dele, e não mais o de uma cópia parada.
 
 **As cópias antigas continuam como estão.** O histórico delas é reconstruído por um comando (ver o Runbook), que deduz quais linhas eram o mesmo card por timeline ou anexo em comum, data de criação, nome com descrição, ou confirmação manual. Juntá-las numa linha só ainda não foi feito.
 
-**As colunas acompanham.** Etapa global é reaproveitada; etapa personalizada do projeto é **clonada com a mesma chave**. Sem isso, o projeto novo nascia com as seis etapas padrão e **todo card em etapa personalizada sumia da tela** — sem erro e sem log.
+**As colunas acompanham.** O projeto que avança mantém as próprias etapas. Quando os cards entram num projeto que já existia no destino, a etapa global é reaproveitada e a personalizada é **clonada com a mesma chave**. Sem isso, o projeto nascia com as seis etapas padrão e **todo card em etapa personalizada sumia da tela** — sem erro e sem log.
 
 ### Donos do projeto *(dez/2026, ainda não lançado)*
 

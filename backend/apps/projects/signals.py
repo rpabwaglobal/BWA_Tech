@@ -102,13 +102,8 @@ def _setores_que_alcancam(obj):
         alcancam |= setores_de(CardCompartilhamento, card_id=obj.pk)
         if obj.projeto_id:
             alcancam |= setores_de(ProjectCompartilhamento, project_id=obj.projeto_id)
-            # `values_list(...).first()` em vez de `obj.projeto.sprint` para não
-            # depender de o signal ter o projeto carregado nem disparar um
-            # SELECT do objeto inteiro só para ler uma FK.
-            sprint_id = (Project.objects.filter(pk=obj.projeto_id)
-                         .values_list('sprint_id', flat=True).first())
-            if sprint_id:
-                alcancam |= setores_de(SprintCompartilhamento, sprint_id=sprint_id)
+        if obj.sprint_id:
+            alcancam |= setores_de(SprintCompartilhamento, sprint_id=obj.sprint_id)
     else:
         return None
     return alcancam

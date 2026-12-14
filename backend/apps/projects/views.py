@@ -15,9 +15,11 @@ from django.utils import timezone
 from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
-from .historico_sprint import cards_que_seguiram, historico_do_card
+from .historico_sprint import cards_fora_do_arquivo, q_fora_do_arquivo, apresentar_na_sprint, cards_que_seguiram, filtro_de_arquivado, historico_do_card
 from .prazo import q_entregue_atrasado
 from .models import (
+    CARD_STATUS_FECHADOS,
+    ProjetoSprint,
     CardMudanca,
     PRIORIDADE_PESO,
     Sprint,
@@ -48,6 +50,7 @@ from .models import (
     SetorSolicitante,
 )
 from .services import (_norm_nome_projeto, finalizar_sprint_replicacao,
+                       projeto_de_mesmo_nome, trazer_projeto_para_sprint,
                        reancorar_card_na_sprint, sprint_em_andamento_do_setor)
 from apps.accounts.profile_picture_utils import get_profile_picture_url
 from apps.accounts.models import Role
@@ -157,7 +160,7 @@ def _card_edicao_restrita(card):
     card finalizado/inviabilizado, ou pertencente a uma sprint já fechada."""
     if card.status in (CardStatus.FINALIZADO, CardStatus.INVIABILIZADO):
         return True
-    sprint = getattr(card.projeto, 'sprint', None) if getattr(card, 'projeto_id', None) else None
+    sprint = card.sprint
     return _sprint_efetivamente_fechada(sprint)
 
 
@@ -210,7 +213,7 @@ def _projeto_do_fluxo_de_feedback(projeto) -> bool:
     """
     if projeto is None:
         return False
-    sprint = getattr(projeto, 'sprint', None)
+    sprint = getattr(projeto, 'sprint', None)  # sprint-do-projeto: é sobre o projeto
     return bool(getattr(projeto, 'is_system', False) and getattr(sprint, 'is_system', False))
 
 
@@ -335,7 +338,8 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # Métricas agregadas excluem cards de projetos arquivados E sistêmicos
         # (Suporte/Sugestões/Descartados). Garante coerência com o frontend de
         # Métricas e com o CardViewSet.
-        not_excluded = Q(projects__arquivado=False) & Q(projects__is_system=False)
+        not_excluded = (Q(cards_da_sprint__pk__in=cards_fora_do_arquivo())
+                        & Q(cards_da_sprint__projeto__is_system=False))
         # Critério de atraso (alinhado com Metrics.tsx):
         # - Aberto atrasado: data_fim < hoje E status não-terminal
         # - Entregue atrasado: `q_entregue_atrasado` (apps/projects/prazo.py)
@@ -344,50 +348,50 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         #
         # A REGRA VIVE EM `prazo.py`, e não aqui: ela estava escrita em oito
         # lugares, e um conserto local faria esta tela discordar dos relatórios.
-        atrasado_na_entrega = q_entregue_atrasado('projects__cards__')
+        atrasado_na_entrega = q_entregue_atrasado('cards_da_sprint__')
         qs = (
             Sprint.objects.all()
             .annotate(
-                cards_total=Count('projects__cards', filter=not_excluded),
+                cards_total=Count('cards_da_sprint', filter=not_excluded),
                 cards_finalizados=Count(
-                    'projects__cards',
+                    'cards_da_sprint',
                     filter=not_excluded
-                    & Q(projects__cards__status='finalizado')
-                    & Q(projects__cards__finalizado_em__isnull=False),
+                    & Q(cards_da_sprint__status='finalizado')
+                    & Q(cards_da_sprint__finalizado_em__isnull=False),
                 ),
                 cards_inviabilizados=Count(
-                    'projects__cards',
-                    filter=not_excluded & Q(projects__cards__status='inviabilizado'),
+                    'cards_da_sprint',
+                    filter=not_excluded & Q(cards_da_sprint__status='inviabilizado'),
                 ),
                 cards_em_andamento=Count(
-                    'projects__cards',
+                    'cards_da_sprint',
                     filter=not_excluded
-                    & Q(projects__cards__status__in=['em_desenvolvimento', 'em_homologacao']),
+                    & Q(cards_da_sprint__status__in=['em_desenvolvimento', 'em_homologacao']),
                 ),
                 cards_em_atraso=Count(
-                    'projects__cards',
+                    'cards_da_sprint',
                     filter=not_excluded & (
                         (
-                            Q(projects__cards__data_fim__date__lt=hoje)
-                            & ~Q(projects__cards__status__in=['finalizado', 'inviabilizado'])
+                            Q(cards_da_sprint__data_fim__date__lt=hoje)
+                            & ~Q(cards_da_sprint__status__in=['finalizado', 'inviabilizado'])
                         )
                         | (
-                            Q(projects__cards__status='finalizado')
+                            Q(cards_da_sprint__status='finalizado')
                             & atrasado_na_entrega
                         )
                     ),
                 ),
                 cards_entregues_atrasados=Count(
-                    'projects__cards',
+                    'cards_da_sprint',
                     filter=not_excluded
-                    & Q(projects__cards__status='finalizado')
+                    & Q(cards_da_sprint__status='finalizado')
                     & atrasado_na_entrega,
                 ),
                 cards_abertos_atrasados=Count(
-                    'projects__cards',
+                    'cards_da_sprint',
                     filter=not_excluded
-                    & Q(projects__cards__data_fim__date__lt=hoje)
-                    & ~Q(projects__cards__status__in=['finalizado', 'inviabilizado']),
+                    & Q(cards_da_sprint__data_fim__date__lt=hoje)
+                    & ~Q(cards_da_sprint__status__in=['finalizado', 'inviabilizado']),
                 ),
             )
         )
@@ -429,6 +433,9 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # da listagem e continua visível aqui, com todos os cards. Bundle é o
         # endpoint que a tela de sprint carrega, então é exatamente onde a
         # divergência apareceria para todo mundo.
+        # Os cards contados e listados são os DA SPRINT; o fluxo de monitoramento,
+        # que mora na sprint sistêmica, vem inteiro.
+        da_sprint = Q(cards__sprint=sprint) | Q(cards__sprint__is_system=True)
         projects = scope_projects(  # fail-open enquanto flag OFF
             # Além dos projetos da sprint, vem TAMBÉM o fluxo de monitoramento
             # de feedbacks (o projeto sistêmico da sprint sistêmica). A página da
@@ -445,17 +452,20 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             # por `p.sprint === sprintId` — e a sprint dele é a sistêmica, então
             # ele cai fora de contadores, filtros e da lista.
             Project.objects.filter(
-                Q(sprint=sprint) | Q(is_system=True, sprint__is_system=True),
-                arquivado=False,
+                (Q(pk__in=ProjetoSprint.projetos_de([sprint.pk]))
+                 & filtro_de_arquivado(sprint))
+                | Q(is_system=True, sprint__is_system=True, arquivado=False),
             )
             .select_related('sprint')
+            .prefetch_related('sprints_do_projeto__sprint')
             .annotate(
                 cards_entregues_count=Count(
                     'cards',
-                    filter=Q(cards__status='finalizado') & Q(cards__finalizado_em__isnull=False),
+                    filter=da_sprint & Q(cards__status='finalizado')
+                    & Q(cards__finalizado_em__isnull=False),
                 ),
                 cards_em_desenvolvimento_count=Count(
-                    'cards', filter=Q(cards__status='em_desenvolvimento'),
+                    'cards', filter=da_sprint & Q(cards__status='em_desenvolvimento'),
                 ),
             )
             .order_by('id'),
@@ -481,7 +491,8 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # Os helpers filtram por colunas locais (`setor_id`/`pk`/`projeto_id`),
         # sem join novo — o `events_count` anotado acima não infla.
         cards = scope_cards(  # fail-open enquanto flag OFF
-            Card.objects.filter(projeto_id__in=project_ids)
+            Card.objects.filter(
+                Q(sprint=sprint) | Q(sprint__is_system=True), projeto_id__in=project_ids)
             .select_related('projeto', 'sprint', 'responsavel', 'criado_por', 'score')
             .annotate(events_count=Count('events'))
             .order_by('projeto_id', 'id'),
@@ -522,7 +533,8 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # só aqui recriaria a divergência que esta action acabou de fechar.
         payload = {
             'sprint': SprintSerializer(self.get_queryset().get(pk=sprint.pk)).data,
-            'projects': ProjectSerializer(projects, many=True).data,
+            'projects': ProjectSerializer(
+                apresentar_na_sprint(projects, sprint), many=True).data,
             'cards': CardKanbanSerializer(
                 [
                     *cards,
@@ -601,7 +613,9 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
     # `arquivado` NÃO entra em filterset_fields — fazemos handling manual em
     # get_queryset (que aceita 'all' além de true/false). Se entrasse aqui,
     # o BooleanFilter do django-filter rejeitaria valores não-booleanos com 400.
-    filterset_fields = ['sprint', 'gerente_atribuido', 'desenvolvedor', 'status']
+    # `sprint` é filtrado à mão em get_queryset: "os projetos da sprint" vem do
+    # registro por sprint, e não da coluna do projeto.
+    filterset_fields = ['gerente_atribuido', 'desenvolvedor', 'status']
     search_fields = ['nome', 'descricao']
     ordering_fields = ['created_at', 'data_criacao', 'data_entrega', 'arquivado_em']
     ordering = ['-created_at']
@@ -617,20 +631,28 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # Contagens agregadas para evitar download de cards no frontend.
         # `cards_entregues_count` NÃO inclui inviabilizado (regra de negócio:
         # inviabilizado é cancelamento, não entrega).
+        sprint = self._sprint_pedida()
+        do_recorte = Q(cards__sprint=sprint) if sprint else Q()
         qs = (
             Project.objects.all()
             .annotate(
                 cards_entregues_count=Count(
                     'cards',
-                    filter=Q(cards__status='finalizado') & Q(cards__finalizado_em__isnull=False),
+                    filter=do_recorte & Q(cards__status='finalizado')
+                    & Q(cards__finalizado_em__isnull=False),
                 ),
                 cards_em_desenvolvimento_count=Count(
                     'cards',
-                    filter=Q(cards__status__in=['em_desenvolvimento']),
+                    filter=do_recorte & Q(cards__status__in=['em_desenvolvimento']),
                 ),
             )
         )
         qs = scope_projects(qs, self.request.user)  # fail-open enquanto flag OFF
+        qs = qs.prefetch_related('sprints_do_projeto__sprint')
+        if sprint:
+            qs = qs.filter(pk__in=ProjetoSprint.projetos_de([sprint.pk]))
+        elif (self.request.query_params.get('sprint') or '').strip():
+            qs = qs.none()
         # Em ações de detalhe (retrieve/update/destroy/custom @action detail=True)
         # NÃO filtramos por arquivado — caso contrário, acessar a URL direta de
         # um projeto arquivado retornaria 404, impedindo até de desarquivar.
@@ -645,15 +667,50 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         if param == 'all':
             return qs
         if param in ('true', '1', 'yes'):
-            return qs.filter(arquivado=True).order_by('-arquivado_em', '-created_at')
-        return qs.filter(arquivado=False)
+            qs = qs.filter(filtro_de_arquivado(sprint, True) if sprint else Q(arquivado=True))
+            return qs.order_by('-arquivado_em', '-created_at')
+        return qs.filter(filtro_de_arquivado(sprint) if sprint else Q(arquivado=False))
+
+    def _sprint_pedida(self):
+        """A sprint de `?sprint=`, na listagem. Fora dela o parâmetro não vale."""
+        valor = (self.request.query_params.get('sprint') or '').strip()
+        if self.action != 'list' or not valor.isdigit():
+            return None
+        return Sprint.objects.filter(pk=valor).first()
+
+    def paginate_queryset(self, queryset):
+        pagina = super().paginate_queryset(queryset)
+        sprint = self._sprint_pedida()
+        if pagina is not None and sprint:
+            return apresentar_na_sprint(pagina, sprint)
+        return pagina
 
     def perform_create(self, serializer):
         """
         Garante que todo projeto novo já nasça com a configuração padrão de etapas,
         mantendo compatibilidade para quem não seleciona etapas no frontend.
         """
-        checar_escrita_no_pai(self.request.user, serializer.validated_data.get('sprint'))
+        sprint = serializer.validated_data.get('sprint')
+        checar_escrita_no_pai(self.request.user, sprint)
+
+        # O projeto é um só em todas as sprints (RF9): "criar" um que já existiu
+        # traz o mesmo cadastro, com o histórico dele.
+        existente = None
+        if sprint and not sprint.is_system:
+            existente = projeto_de_mesmo_nome(serializer.validated_data.get('nome'), sprint)
+        if existente:
+            trazer_projeto_para_sprint(existente, sprint)
+            for campo in ('descricao', 'gerente_atribuido', 'desenvolvedor'):
+                if serializer.validated_data.get(campo):
+                    setattr(existente, campo, serializer.validated_data[campo])
+            existente.arquivado = False
+            existente.arquivado_em = None
+            existente.arquivado_por = None
+            existente.save()
+            self._ensure_project_default_kanban_config(existente)
+            serializer.instance = existente
+            return
+
         project = serializer.save()
 
         default_stage_keys_order = [
@@ -1281,8 +1338,16 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 Project.objects.select_for_update()
                 .filter(id__in=safe_ids, arquivado=False)
             )
-            count = projects.update(arquivado=True, arquivado_em=now, arquivado_por=request.user)
+            # Só arquiva quem não tem trabalho em aberto (PRD RF9). Sprint
+            # encerrada não conta: lá ficam as cópias antigas, paradas para sempre.
+            com_trabalho = dict(
+                Card.objects.filter(projeto_id__in=safe_ids, sprint__finalizada=False)
+                .exclude(status__in=CARD_STATUS_FECHADOS)
+                .values_list('projeto_id', 'projeto__nome'))
+            count = projects.exclude(pk__in=com_trabalho).update(
+                arquivado=True, arquivado_em=now, arquivado_por=request.user)
         return Response({
+            'com_cards_em_aberto': sorted(com_trabalho.values()),
             'arquivados': count,
             'requested': len(ids),
             'blocked_system_projects': blocked,
@@ -1306,7 +1371,15 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             # arquivamento — se desarquivar e re-arquivar depois, os valores são
             # sobrescritos com a nova data/usuário. Único custo: não distinguimos
             # "nunca foi arquivado" de "foi arquivado e desarquivado".
+            voltando = list(projects.select_related('sprint'))
             count = projects.update(arquivado=False)
+            # Desarquivado volta a partir da sprint atual (PRD RF9).
+            for projeto in voltando:
+                projeto.arquivado = False
+                atual = sprint_em_andamento_do_setor(projeto.setor_id)
+                if atual is not None:
+                    trazer_projeto_para_sprint(projeto, atual)
+                    ProjetoSprint.registrar(projeto, atual.pk)
         return Response({
             'desarquivados': count,
             'requested': len(ids),
@@ -1567,7 +1640,11 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             return response
         # Só na última página, para não repetir a cada uma.
         if isinstance(response.data, dict) and response.data.get('next') is None:
-            retratos = cards_que_seguiram(self.get_queryset(), projeto_id=int(projeto))
+            # Só quem está noutro projeto: o que continua neste já aparece ao vivo.
+            retratos = [
+                c for c in cards_que_seguiram(self.get_queryset(), projeto_id=int(projeto))
+                if c.projeto_atual_id != int(projeto)
+            ]
             response.data['results'] = [
                 *response.data['results'], *self.get_serializer(retratos, many=True).data,
             ]
@@ -1595,6 +1672,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             'criado_por', 'responsavel', 'score', 'setor',
         ).prefetch_related(
             'projeto__setores_compartilhados', 'setores_compartilhados',
+            'projeto__sprints_do_projeto__sprint',
         ).annotate(events_count=Count('events'))
         # Cards de projetos arquivados somem do app inteiro em queries
         # genéricas (Kanban global, Prioridades). EXCEÇÃO: quando o cliente
@@ -1604,7 +1682,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         is_specific_project = bool(self.request.query_params.get('projeto'))
         is_detail = self.action != 'list'
         if not is_specific_project and not is_detail:
-            queryset = queryset.filter(projeto__arquivado=False)
+            queryset = queryset.filter(q_fora_do_arquivo())
         # Filtro adicional para buscar cards por responsável (para página Meus Afazeres)
         responsavel_id = self.request.query_params.get('responsavel', None)
         if responsavel_id:
@@ -1695,16 +1773,14 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             # unico: e o mesmo desenho de "Sugestoes" e "Suporte", que existem
             # uma vez por sprint, e mantem a recusa perto do ciclo em que ela
             # aconteceu.
-            descartados = (
-                Project.objects.filter(sprint=projeto.sprint)
-                .filter(nome__iexact=self.PROJETO_DOS_DESCARTADOS)
-                .first()
-            )
+            descartados = projeto_de_mesmo_nome(self.PROJETO_DOS_DESCARTADOS, projeto.sprint)  # sprint-do-projeto: o descarte fica junto
+            if descartados is not None:
+                trazer_projeto_para_sprint(descartados, projeto.sprint)  # sprint-do-projeto: idem
             if descartados is None:
                 descartados = Project.objects.create(
                     nome=self.PROJETO_DOS_DESCARTADOS,
                     descricao='Demandas recusadas na avaliação.',
-                    sprint=projeto.sprint,
+                    sprint=projeto.sprint,  # sprint-do-projeto: o descarte nasce onde a demanda esta
                     setor=projeto.setor,
                     is_system=True,
                 )
@@ -1754,7 +1830,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 'created_at', 'updated_at',
                 'projeto__id', 'projeto__nome',
                 'projeto__is_system', 'projeto__arquivado',
-                'sprint',
+                'sprint', 'sprint__id', 'sprint__finalizada',
             )
             .order_by('-finalizado_em', '-created_at')
         )
@@ -1950,7 +2026,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 Q(status='parado_pendencias') |  # Cards parados por pendências
                 Q(status='finalizado', updated_at__date=hoje)  # OU cards finalizados hoje
             ).filter(
-                projeto__arquivado=False,
+                q_fora_do_arquivo(),
                 sprint__finalizada=False,
                 sprint__data_inicio__lte=timezone.now(),
                 sprint__fechamento_em__date__gte=hoje,
@@ -1966,7 +2042,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             fim_semana = hoje + timedelta(days=7)
             cards_em_desenvolvimento = scope_cards(Card.objects.filter(
                 status__in=['a_desenvolver', 'em_desenvolvimento', 'parado_pendencias', 'em_homologacao', 'finalizado']
-            ).filter(projeto__arquivado=False).exclude(responsavel__isnull=True).exclude(
+            ).filter(q_fora_do_arquivo()).exclude(responsavel__isnull=True).exclude(
                 responsavel_id__in=supervisao_ids
             ).filter(
                 Q(data_fim__gte=hoje, data_fim__lte=fim_semana) |
@@ -2086,7 +2162,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 status='finalizado',
                 finalizado_em__isnull=False,
                 responsavel_id__in=ids_usuarios,
-                projeto__arquivado=False,
+                pk__in=cards_fora_do_arquivo(),
             ).select_related('projeto', 'responsavel'),
             request.user,
         )
@@ -2737,7 +2813,7 @@ class WeeklyPriorityViewSet(viewsets.ModelViewSet):
         priorities = scope_weekly_priorities(
             WeeklyPriority.objects.filter(
                 semana_inicio=semana_inicio,
-                card__projeto__arquivado=False,
+                card_id__in=cards_fora_do_arquivo(),
             ).select_related('usuario', 'card', 'definido_por', 'card__projeto'),
             request.user,
         )  # fail-open enquanto flag OFF
@@ -2752,7 +2828,7 @@ class WeeklyPriorityViewSet(viewsets.ModelViewSet):
         cards_fechados = scope_cards(Card.objects.filter(
             responsavel__in=usuarios_ativos,
             status=CardStatus.FINALIZADO,
-            projeto__arquivado=False,
+            pk__in=cards_fora_do_arquivo(),
         ).filter(
             Q(finalizado_em__gte=limite_fechados)
             | Q(finalizado_em__isnull=True, updated_at__gte=limite_fechados)
@@ -3270,7 +3346,7 @@ class CardReopenRequestViewSet(viewsets.ModelViewSet):
         # um quadro encerrado, invisível para quem trabalha — reaberto no papel
         # e perdido na prática.
         sprint_atual = None
-        sprint_origem = getattr(req.card.projeto, 'sprint', None)
+        sprint_origem = req.card.sprint
         if _sprint_efetivamente_fechada(sprint_origem):
             setor_id = getattr(req.card, 'setor_id', None) or getattr(sprint_origem, 'setor_id', None)
             sprint_atual = sprint_em_andamento_do_setor(setor_id)
@@ -3321,6 +3397,11 @@ class CardReopenRequestViewSet(viewsets.ModelViewSet):
             if timezone.is_naive(nova_dt):
                 nova_dt = timezone.make_aware(nova_dt, timezone.get_current_timezone())
 
+            if card.projeto.arquivado:
+                return Response(
+                    {'detail': 'Projeto arquivado. Desarquive antes de aprovar a reabertura.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             status_anterior = card.get_status_display()
 
             # Reancora na sprint em andamento, quando a de origem já fechou. O
@@ -3329,7 +3410,7 @@ class CardReopenRequestViewSet(viewsets.ModelViewSet):
             # entrega — correto, porque o trabalho voltou.
             sprint_anterior_nome = None
             if sprint_atual is not None:
-                sprint_anterior_nome = getattr(getattr(card.projeto, 'sprint', None), 'nome', None)
+                sprint_anterior_nome = card.sprint.nome if card.sprint else None
                 reancorar_card_na_sprint(card, sprint_atual)
 
             card.status = CardStatus.A_DESENVOLVER
@@ -3385,7 +3466,10 @@ class CardReopenRequestViewSet(viewsets.ModelViewSet):
         # `req.card` é a instância reatribuída acima — já com o `setor_id`
         # correto depois de um eventual reancoramento de sprint.
         _avisar_painel_de_solicitacoes(req.card, sempre_ids=(req.requested_by_id,))
-        if card_antes is not None and card_antes.projeto_id != req.card.projeto_id:
+        # O reancoramento muda a SPRINT; o projeto, um só em todas, quase nunca.
+        if card_antes is not None and (
+                (card_antes.projeto_id, card_antes.sprint_id)
+                != (req.card.projeto_id, req.card.sprint_id)):
             # Houve reancoramento: sai um segundo aviso pelo alcance ANTIGO. No
             # caso comum (card fica onde está) esta linha não emite nada, e
             # quando emite os dois eventos são coalescidos pelo debounce do

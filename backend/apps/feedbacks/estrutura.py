@@ -321,7 +321,7 @@ def gerar_pedido_do_card_finalizado(card_id: int) -> dict:
 
         # O próprio fluxo de monitoramento nunca gera feedback de si mesmo —
         # senão um card de feedback finalizado geraria outro, e assim por diante.
-        sprint = getattr(card.projeto, 'sprint', None) if card.projeto_id else None
+        sprint = card.sprint
         if sprint is not None and sprint.is_system:
             return resumo
 

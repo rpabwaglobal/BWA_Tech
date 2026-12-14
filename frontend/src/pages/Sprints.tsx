@@ -41,6 +41,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { calcularDiasTotais, calcularDiasUteis } from '@/lib/dateUtils';
+import { projetoNaSprint } from '@/lib/projetoSprint';
 import {
   fechamentoIsoToDatetimeLocal,
   datetimeLocalToFechamentoIso,
@@ -119,7 +120,7 @@ export default function Sprints() {
           console.error('Erro ao carregar sprints:', err);
           return [];
         }),
-        projectService.getAll().catch((err) => {
+        projectService.getAllComArquivados().catch((err) => {
           console.error('Erro ao carregar projetos:', err);
           return [];
         }),
@@ -143,11 +144,9 @@ export default function Sprints() {
 
   const getProjectsForSprint = (sprintId: string) => {
     return projects.filter((p) => {
-      const projectSprintId = String(p.sprint || '');
-      const targetSprintId = String(sprintId || '');
       const normalizedName = normalizeProjectName(p.nome || '');
       const isSupportProject = normalizedName === 'suporte' || normalizedName.includes('suporte');
-      return projectSprintId === targetSprintId && !isSupportProject;
+      return projetoNaSprint(p, sprintId) && !isSupportProject;
     });
   };
 

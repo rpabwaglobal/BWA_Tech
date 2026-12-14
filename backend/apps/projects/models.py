@@ -138,13 +138,37 @@ class ProjectStatus(models.TextChoices):
     ADIADO = 'adiado', 'Adiado'
 
 
+def voltar_a_sprint_anterior(collector, field, sub_objs, using):
+    """`on_delete` de `Project.sprint`: apagar uma sprint não apaga o projeto que
+    também existiu em outra. Ele volta para a mais recente das que sobraram; o que
+    só existiu na sprint apagada vai junto, como sempre foi.
+
+    Sem isto, apagar a sprint para onde o projeto acabou de seguir levaria o
+    projeto inteiro, com os cards que ficaram nas sprints encerradas.
+    """
+    objetos = list(sub_objs)
+    apagadas = {o.sprint_id for o in objetos}
+    sem_outra = []
+    for projeto in objetos:
+        anterior = (ProjetoSprint.objects.filter(projeto_id=projeto.pk)
+                    .exclude(sprint_id__in=apagadas)
+                    .order_by('-sprint__data_inicio').first())
+        if anterior:
+            collector.add_field_update(field, anterior.sprint, [projeto])
+        else:
+            sem_outra.append(projeto)
+    if sem_outra:
+        models.CASCADE(collector, field, sem_outra, using)
+
+
 class Project(models.Model):
     nome = models.CharField(max_length=200, verbose_name='Nome do Projeto')
     descricao = models.TextField(verbose_name='Descrição', blank=True)
     sprint = models.ForeignKey(
         Sprint,
-        on_delete=models.CASCADE,
+        on_delete=voltar_a_sprint_anterior,
         related_name='projects',
+        # Onde o projeto está AGORA. Por onde passou é `ProjetoSprint`.
         verbose_name='Sprint'
     )
     gerente_atribuido = models.ForeignKey(
@@ -249,18 +273,33 @@ class Project(models.Model):
         sprint_anterior = None if novo else (
             Project.objects.filter(pk=self.pk).values_list('sprint_id', flat=True).first())
         super().save(*args, **kwargs)
-        # Trocar a sprint do projeto leva os cards: a coluna do card é o que as
-        # telas e os relatórios leem.
-        if not novo:
-            Card.objects.filter(projeto_id=self.pk).exclude(
-                sprint_id=self.sprint_id).update(sprint_id=self.sprint_id)
-        # Trocar a sprint de um projeto é correção de lançamento: se a anterior
-        # ainda está aberta, ele nunca "existiu" nela. Encerrada, fica na história.
-        if sprint_anterior and sprint_anterior != self.sprint_id:
+        # Trocar a sprint de um projeto À MÃO é correção de lançamento: se a
+        # anterior ainda está aberta, ele nunca "existiu" nela, e os cards dela vão
+        # junto. Encerrada, fica na história, com os cards. Seguir para a sprint
+        # seguinte (`seguir_para`) não é correção.
+        if (sprint_anterior and sprint_anterior != self.sprint_id
+                and not getattr(self, '_virada', False)
+                and Sprint.objects.filter(pk=sprint_anterior, finalizada=False).exists()):
+            Card.objects.filter(projeto_id=self.pk, sprint_id=sprint_anterior).update(
+                sprint_id=self.sprint_id)
             ProjetoSprint.objects.filter(
-                projeto_id=self.pk, sprint_id=sprint_anterior,
-                sprint__finalizada=False).delete()
+                projeto_id=self.pk, sprint_id=sprint_anterior).delete()
         ProjetoSprint.registrar(self, self.sprint_id)
+
+    def seguir_para(self, sprint):
+        """O projeto continua na `sprint` seguinte: é o MESMO cadastro (RF9).
+
+        A sprint que ele deixa continua com o registro dele. Os cards não vão
+        junto por aqui: quem não foi entregue é movido um a um, e o entregue
+        fica onde foi feito.
+        """
+        ProjetoSprint.registrar(self, self.sprint_id)
+        self.sprint = sprint
+        self._virada = True
+        try:
+            self.save(update_fields=['sprint', 'updated_at'])
+        finally:
+            self._virada = False
 
     def __str__(self):
         return f"{self.nome} - {self.get_status_display()}"
@@ -719,15 +758,13 @@ class Card(models.Model):
     setor = models.ForeignKey(
         'accounts.SetorCatalogo', on_delete=models.PROTECT, blank=True,
         db_index=True, related_name='cards', verbose_name='Setor')
-    # SPRINT DO CARD (RF9). TODA leitura de "em que sprint está este card" usa
-    # esta coluna, e não a sprint do projeto: o RF9 une as linhas de projeto num
-    # projeto só, que deixa de ter uma sprint. Enquanto isso não acontece ela é
-    # espelho do projeto, mantida por `Card.save()` e `Project.save()`; quem mexer
-    # em projeto ou sprint por `queryset.update()` precisa gravá-la junto.
-    # SET_NULL e não CASCADE: apagar uma sprint não pode levar os cards junto sem
-    # que o projeto (que já cascateia) decida isso antes.
+    # SPRINT DO CARD (RF9). É A resposta para "em que sprint está este card": o
+    # projeto segue de sprint em sprint e a dele diz só onde ele está agora. O
+    # card entregue fica na sprint onde foi feito. Vem do projeto quando o card
+    # nasce ou muda de projeto; a virada e a reabertura a gravam. CASCADE porque
+    # apagar uma sprint apaga o conteúdo dela, e o projeto pode sobreviver.
     sprint = models.ForeignKey(
-        'projects.Sprint', on_delete=models.SET_NULL, null=True, blank=True,
+        'projects.Sprint', on_delete=models.CASCADE, null=True, blank=True,
         db_index=True, related_name='cards_da_sprint', verbose_name='Sprint do card')
     # Compartilhamento pontual: empresta ESTE card a outros setores sem mover o
     # projeto inteiro. Como `setor` é espelho do projeto, é o único jeito de dar
@@ -742,11 +779,23 @@ class Card(models.Model):
         if self.status == CardStatus.A_DESENVOLVER:
             self.data_inicio = None
         # Espelha o setor do projeto (sempre reflete o projeto atual).
-        # O mesmo vale para a sprint (RF9, etapa 1): enquanto cada sprint tiver o seu
-        # projeto, a sprint do card é a do projeto. Uma consulta só para os dois.
+        # A sprint NÃO é espelho (RF9): o projeto segue de sprint em sprint e o
+        # card entregue fica onde foi feito. Ela só vem do projeto quando o card
+        # nasce ou muda de projeto.
         if self.projeto_id:
-            self.setor_id, self.sprint_id = Project.objects.filter(
+            self.setor_id, sprint_do_projeto = Project.objects.filter(
                 pk=self.projeto_id).values_list('setor_id', 'sprint_id').first()
+            anterior = None if self._state.adding else (
+                Card.objects.filter(pk=self.pk).values_list('projeto_id', flat=True).first())
+            if self._state.adding:
+                # Nasce na sprint informada, se o projeto está nela (a tela de
+                # uma sprint planejada, p.ex.); senão, onde o projeto está.
+                informada = self.sprint_id and ProjetoSprint.objects.filter(
+                    projeto_id=self.projeto_id, sprint_id=self.sprint_id).exists()
+                if not informada:
+                    self.sprint_id = sprint_do_projeto
+            elif anterior != self.projeto_id or self.sprint_id is None:
+                self.sprint_id = sprint_do_projeto
             # Salvamento parcial que troca o projeto leva os dois espelhos junto;
             # sem isto o card ficava no projeto novo com a sprint do antigo.
             parciais = kwargs.get('update_fields')
@@ -1936,10 +1985,25 @@ class ProjetoSprint(models.Model):
         return f'projeto {self.projeto_id} na sprint {self.sprint_id}'
 
     @classmethod
+    def projetos_de(cls, sprint_ids):
+        """Os ids dos projetos dessas sprints, para usar em `pk__in`.
+
+        É a única forma de perguntar "que projetos são desta sprint":
+        `Project.sprint` diz só onde o projeto está AGORA, e a sprint encerrada
+        precisa continuar mostrando quem passou por ela.
+        """
+        return cls.objects.filter(sprint_id__in=sprint_ids).values('projeto_id')
+
+    @classmethod
     def registrar(cls, projeto, sprint_id, encerrando=False):
         if not sprint_id:
             return
-        dados = {'descricao': projeto.descricao or '', 'arquivado': projeto.arquivado}
+        # Arquivado NAQUELA sprint: quem tem card encerrado nela continua lá.
+        # Arquivar é não seguir adiante, sem tirar do histórico o que foi feito.
+        arquivado = projeto.arquivado and not Card.objects.filter(
+            projeto_id=projeto.pk, sprint_id=sprint_id,
+            status__in=CARD_STATUS_FECHADOS).exists()
+        dados = {'descricao': projeto.descricao or '', 'arquivado': arquivado}
         aberta = encerrando or Sprint.objects.filter(pk=sprint_id, finalizada=False).exists()
         gravar = cls.objects.update_or_create if aberta else cls.objects.get_or_create
         gravar(projeto_id=projeto.pk, sprint_id=sprint_id, defaults=dados)

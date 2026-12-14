@@ -122,6 +122,8 @@ export type CardCreate = {
   descricao?: string;
   script_url?: string | null;
   projeto: string; // UUID
+  /** Só na criação: sprint em que o card nasce, quando não é a atual do projeto. */
+  na_sprint?: string;
   area?: string;
   tipo?: string;
   responsavel?: string | null; // UUID
@@ -260,7 +262,7 @@ export type CardForMetrics = {
   /** Flag denormalizada do projeto (substitui o nested projeto_detail.is_system). */
   projeto_is_system: boolean;
   projeto_arquivado: boolean;
-  /** ID da sprint do projeto (denormalizado do projeto_detail.sprint). */
+  /** ID da sprint do card (o projeto pode já estar em outra). */
   sprint: number | null;
   data_inicio: string | null;
   data_fim: string | null;

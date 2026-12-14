@@ -22,6 +22,7 @@ from .base import BaseReport, FilterDisplay, TableColumn
 from ..periodo import fim_do_periodo, inicio_do_periodo
 from .dev_time_stats import aggregate_dev_time
 from apps.projects.prazo import entregue_no_prazo
+from apps.projects.historico_sprint import cards_fora_do_arquivo
 
 
 User = get_user_model()
@@ -48,7 +49,7 @@ class Report(BaseReport):
             self.cards_visiveis().select_related('projeto', 'sprint')
             .filter(
                 responsavel=target,
-                projeto__arquivado=False,
+                pk__in=cards_fora_do_arquivo(),
                 projeto__is_system=False,
                 status='finalizado',
                 finalizado_em__isnull=False,

@@ -18,6 +18,7 @@ import {
 import { sprintService, type Sprint } from '@/services/sprintService';
 import { projectService, type Project } from '@/services/projectService';
 import { isProjetoMonitoramento } from '@/lib/monitoramentoFeedback';
+import { sprintsDoProjeto } from '@/lib/projetoSprint';
 
 /** Espelha `SETOR_PADRAO_CODENAME` do backend: o destino de tudo que ainda não
  * foi classificado. É o único setor que o atalho `todos` esvazia. */
@@ -206,22 +207,22 @@ export function MoverConteudoDialog({ destino, setores, open, onOpenChange, onMo
       projetos: projetosPadrao.length,
       cards: sprintsPadrao.reduce((t, s) => t + (s.cards_total ?? 0), 0)
         + projetosPadrao
-          .filter((p) => !idsSprintsPadrao.has(String(p.sprint)))
+          .filter((p) => !sprintsDoProjeto(p).some((id) => idsSprintsPadrao.has(id)))
           .reduce((t, p) => t + (p.cards_count ?? 0), 0),
     };
   }, [sprints, projetos]);
 
   /** Projeto cuja sprint já foi marcada vai junto de qualquer jeito: mandá-lo
    * também no payload inflaria a contagem sem mudar o resultado. */
-  const projetoCoberto = (p: Project) => sprintsSel.has(String(p.sprint));
+  const projetoCoberto = (p: Project) => sprintsDoProjeto(p).some((id) => sprintsSel.has(id));
 
   const selecionados = useMemo(() => {
     const sprintsEscolhidas = sprintsMoviveis.filter((s) => sprintsSel.has(String(s.id)));
     const projetosAvulsos = projetosMoviveis.filter(
-      (p) => projetosSel.has(String(p.id)) && !sprintsSel.has(String(p.sprint)),
+      (p) => projetosSel.has(String(p.id)) && !sprintsDoProjeto(p).some((id) => sprintsSel.has(id)),
     );
     // Projetos que a sprint arrasta contam no alcance, mesmo sem estarem marcados.
-    const projetosArrastados = projetos.filter((p) => sprintsSel.has(String(p.sprint)));
+    const projetosArrastados = projetos.filter((p) => sprintsDoProjeto(p).some((id) => sprintsSel.has(id)));
     const cards = sprintsEscolhidas.reduce((t, s) => t + (s.cards_total ?? 0), 0)
       + projetosAvulsos.reduce((t, p) => t + (p.cards_count ?? 0), 0);
     return {

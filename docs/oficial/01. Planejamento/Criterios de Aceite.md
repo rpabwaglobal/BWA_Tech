@@ -34,13 +34,25 @@
 
 ### A virada da sprint *(mudou em dez/2026, ainda não lançado)*
 
-- [ ] O card pendente é **movido**: mesmo número, mesmos campos, anexos, timeline e pontuação; só mudam o projeto e a sprint. Nenhum card é criado. *(Coberto: `tests_replicacao_sprint`, que compara o modelo inteiro e todas as relações.)*
+- [ ] O card pendente é **movido**: mesmo número, mesmos campos, anexos, timeline e pontuação; só muda a sprint. Nenhum card é criado. *(Coberto: `tests_replicacao_sprint`, que compara o modelo inteiro e todas as relações.)*
 - [ ] Card concluído ou inviabilizado fica na sprint em que estava.
+- [ ] **Nenhum cadastro de projeto é criado** pela virada: o mesmo projeto aparece nas duas sprints, cada uma com os seus cards e totais. *(Coberto: `tests_projeto_sprint`.)*
+- [ ] O projeto concluído segue para a sprint seguinte; o arquivado não. *(Coberto: `tests_projeto_sprint`.)*
+- [ ] Projeto com card em aberto em sprint aberta não é arquivado, e a tela diz quais ficaram. *(Coberto no servidor: `tests_projeto_sprint`; a mensagem é manual.)*
+- [ ] Arquivado com card concluído na sprint atual continua nela e conta no painel, nas métricas e nos relatórios; no fechamento fica no histórico e não segue. *(Coberto: `tests_projeto_sprint`.)*
+- [ ] Projeto arquivado não recebe card novo nem tem card reaberto. *(Coberto: `tests_projeto_sprint`; a ausência do botão **+ Card** é manual.)*
+- [ ] Desarquivar traz o projeto para a sprint em andamento. *(Coberto: `tests_projeto_sprint`.)*
+- [ ] Arquivar o projeto depois não o tira das sprints encerradas, nem muda as contagens, métricas e relatórios delas. *(Coberto: `tests_projeto_sprint`, `tests_juntar_projetos`.)*
+- [ ] Em **Gerenciar Projetos**, a sprint passada lista também o projeto arquivado depois dela, com "Arquivado em"; a aba *Arquivados* não depende da sprint; a busca ignora acento. *(Coberto o filtro: `projetoSprint.test.ts`; a tela é manual.)*
+- [ ] Depois da junção dos cadastros, cada sprint mostra os mesmos projetos, descrições, cards e totais. *(Coberto: `tests_juntar_projetos`; conferido nas 16 sprints da cópia da produção.)*
+- [ ] Emprestar uma sprint não dá acesso aos cards de outras sprints do mesmo projeto. *(Coberto: `tests_projeto_sprint`.)*
+- [ ] Criar um projeto de nome já existente no setor traz o mesmo cadastro. *(Coberto: `tests_projeto_sprint`.)*
+- [ ] Apagar a sprint nova devolve o projeto à anterior, sem apagá-lo. *(Coberto: `tests_projeto_sprint`.)*
 - [ ] A sprint fechada mostra **o mesmo** quadro, contagens e listas de relatório que mostrava antes de virar, mesmo depois de o card avançar na sprint nova. *(Coberto: `tests_replicacao_sprint`; o quadro e as contagens também foram comparados numa simulação sobre a cópia da produção.)*
 - [ ] Na sprint fechada, o card que seguiu aparece marcado com o nome da sprint de destino e abre só para leitura, com atalho para o card atual. *(Manual.)*
 - [ ] O card mostra o histórico das sprints por onde passou, e a timeline marca o fim de cada uma. *(Manual na tela.)*
 - [ ] Reabrir um concluído não o tira da sprint em que concluiu.
-- [ ] **Etapas personalizadas do projeto são clonadas** com a mesma chave — nenhum card pode sumir da tela por falta de coluna.
+- [ ] **Etapas personalizadas** continuam no projeto que avança, ou são clonadas com a mesma chave no projeto que os recebe — nenhum card pode sumir da tela por falta de coluna.
 
 ### Donos do projeto *(dez/2026, ainda não lançado)*
 

@@ -47,6 +47,8 @@ import { HistoricoSprints } from '@/components/HistoricoSprints';
 import { VerCardModal } from '@/components/VerCardModal';
 import { SituacaoDoPrazo } from '@/components/SituacaoDoPrazo';
 import { CAMPOS_NOVOS_VAZIOS } from '@/lib/camposNovos';
+import { ordenarPorCards } from '@/lib/projetoSprint';
+import { GerenciarProjetosDialog } from '@/components/GerenciarProjetosDialog';
 import { userService } from '@/services/userService';
 import { cardLogService } from '@/services/cardLogService';
 import { cardPinService } from '@/services/cardPinService';
@@ -125,6 +127,7 @@ import {
   kanbanScriptLinkOnPastelClass,
 } from '@/lib/priorityColors';
 import { cn, normalizeExternalUrl } from '@/lib/utils';
+import { dadosBasicosFaltando, NOME_DO_DADO } from '@/lib/camposNovos';
 import {
   readShowPriorityColorsOnKanbanCards,
   SHOW_PRIORITY_COLORS_ON_KANBAN_CARDS_KEY,
@@ -209,6 +212,7 @@ export default function SprintDetails() {
   const [cards, setCards] = useState<CardType[]>([]);
   // Atalhos rápidos (mesmos do Dashboard).
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
+  const [gerenciarProjetosOpen, setGerenciarProjetosOpen] = useState(false);
 
   /** Invalida o cache SWR desta sprint + o cache de métricas globais.
    * Chamar SEMPRE que um card é criado/editado/movido/excluído (local ou
@@ -531,6 +535,8 @@ export default function SprintDetails() {
   });
 
   const canCreate = hasPermission(user, 'manage_sprints');
+  // Arquivar e desarquivar são as ações em massa do servidor (PRD RF9).
+  const podeArquivarProjetos = hasPermission(user, 'bulk_project_actions');
   const canFinalizar = hasPermission(user, 'finalize_sprints');
   const canCompartilhar = hasPermission(user, 'manage_setor_sharing');
   const canCreateCard = true;
@@ -643,7 +649,9 @@ export default function SprintDetails() {
     if (cached) {
       applySprintBundle(cached);
       setLoading(false);
-    } else {
+    } else if (!options?.force) {
+      // Recarga depois de uma mudança acontece por baixo da tela: trocar tudo
+      // por "Carregando" desmontaria o diálogo aberto.
       setLoading(true);
     }
 
@@ -660,7 +668,8 @@ export default function SprintDetails() {
         .then((bundle) => applySprintBundle(bundle))
         .catch((error) => {
           console.error('Erro ao carregar bundle da sprint:', error);
-          if (!cached) setSprint(null);
+          // Uma recarga que falha mantém o que está na tela.
+          if (!cached && !options?.force) setSprint(null);
         })
         .finally(() => {
           setLoading(false);
@@ -1214,17 +1223,8 @@ export default function SprintDetails() {
 
   // Validar se card tem todos os dados obrigatórios para etapas que exigem dados
   const validateCardRequiredData = (card: typeof cardFormData): { valid: boolean; missing: string[] } => {
-    const missing: string[] = [];
-    
-    if (!card.responsavel) {
-      missing.push('desenvolvedor atribuído');
-    }
-    if (!card.data_inicio) {
-      missing.push('data de início');
-    }
-    if (!card.data_fim) {
-      missing.push('prazo de entrega');
-    }
+    const missing: string[] = dadosBasicosFaltando(card, requiresRequiredData(card.status))
+      .map((campo) => NOME_DO_DADO[campo]);
 
     // Campos novos do RF1. Valor ANTIGO (ex.: "Absoluta") conta como pendência.
     if (exigeCamposNovos(card.status, !editingCard)) {
@@ -1385,7 +1385,11 @@ export default function SprintDetails() {
           setLogsRefreshTrigger(prev => prev + 1);
         }
       } else {
-        const newCard = await cardService.create(dataToSend);
+        // O card nasce NESTA sprint: o projeto pode estar em mais de uma (RF9).
+        const newCard = await cardService.create({
+          ...dataToSend,
+          na_sprint: sprint && !sprint.finalizada ? sprint.id : undefined,
+        });
 
         // Adicionar o novo card à lista local sem recarregar tudo
         const cardWithUser = {
@@ -2227,6 +2231,17 @@ export default function SprintDetails() {
                   Projeto
                 </Button>
               )}
+              {(podeArquivarProjetos || canCreate) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setGerenciarProjetosOpen(true)}
+                  className="gap-2"
+                >
+                  <FolderKanban className="h-4 w-4" />
+                  Gerenciar Projetos
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="default"
@@ -2737,7 +2752,7 @@ export default function SprintDetails() {
           </Card>
         ) : (
           <div className="flex gap-[16px] overflow-x-auto pb-[16px] flex-1 min-h-0">
-            {sprintProjects
+            {ordenarPorCards(sprintProjects, cards, isProjetoMonitoramento)
               .filter((project) => {
                 // Ocultar projetos especiais do Kanban da sprint
                 const normalizedName = normalizeProjectName(project.nome || '');
@@ -2818,6 +2833,9 @@ export default function SprintDetails() {
                           <h3 className="font-semibold text-[var(--color-foreground)]">
                             {project.nome}
                           </h3>
+                          {project.arquivado && (
+                            <Badge variant="secondary" className="mr-2">Arquivado</Badge>
+                          )}
                           <span className="text-xs text-[var(--color-muted-foreground)]">
                             {(cardSearchQuery || projectStatusFilter || projectDeveloperFilter)
                               ? `${filteredCards.length} de ${projectCards.length} cards`
@@ -2850,7 +2868,7 @@ export default function SprintDetails() {
                             </Button>
                           </>
                         )}
-                        {canCreateCard && !ehMonitoramento && !isProjectFromFinishedSprint(project) && (
+                        {canCreateCard && !ehMonitoramento && !project.arquivado && !isProjectFromFinishedSprint(project) && (
                           <Button
                             variant="default"
                             size="sm"
@@ -3252,6 +3270,25 @@ export default function SprintDetails() {
       </Dialog>
 
       {/* Project Dialog */}
+      <GerenciarProjetosDialog
+        open={gerenciarProjetosOpen}
+        onOpenChange={setGerenciarProjetosOpen}
+        sprintAtualId={String(sprint.id)}
+        podeArquivar={podeArquivarProjetos}
+        onNovoProjeto={
+          canCreate && !isSprintFinished(sprint)
+            ? () => {
+                setGerenciarProjetosOpen(false);
+                openCreateProjectDialog();
+              }
+            : undefined
+        }
+        onMudou={() => {
+          invalidateCardCaches();
+          void loadDataRef.current?.({ force: true });
+        }}
+      />
+
       <Dialog open={projectDialogOpen} onOpenChange={setProjectDialogOpen}>
         <DialogContent onClose={() => setProjectDialogOpen(false)}>
           <DialogHeader>

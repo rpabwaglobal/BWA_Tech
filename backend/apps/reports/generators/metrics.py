@@ -34,6 +34,7 @@ from apps.suggestions.models import ProjectSuggestion
 from .base import BaseReport, FilterDisplay, TableColumn
 from ..periodo import fim_do_periodo, inicio_do_periodo
 from .dev_time_stats import accumulate_card_dev_time, aggregate_dev_time, bucket_averages, _new_bucket
+from apps.projects.historico_sprint import cards_fora_do_arquivo
 
 # Regra de negócio do app: cards entregues = status finalizado COM finalizado_em.
 CLOSED_STATUS = 'finalizado'
@@ -69,7 +70,7 @@ class Report(BaseReport):
 
         cards_qs = (
             self.cards_visiveis().select_related('projeto', 'responsavel', 'sprint')
-            .filter(projeto__arquivado=False, projeto__is_system=False)
+            .filter(pk__in=cards_fora_do_arquivo(), projeto__is_system=False)
         )
         if sprint_ids:
             cards_qs = cards_qs.filter(sprint_id__in=sprint_ids)

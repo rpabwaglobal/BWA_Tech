@@ -23,6 +23,7 @@ from .base import BaseReport, FilterDisplay, TableColumn
 from ..periodo import fim_do_periodo, inicio_do_periodo
 from .dev_time_stats import aggregate_dev_time
 from apps.projects.prazo import entregue_no_prazo, q_prazo_vencido
+from apps.projects.historico_sprint import cards_fora_do_arquivo
 
 
 class Report(BaseReport):
@@ -39,7 +40,7 @@ class Report(BaseReport):
         # Fronteira ABERTA (início do dia seguinte): ver apps/reports/periodo.py.
         period_end = fim_do_periodo(self.filters.get('period_end'))
 
-        cards = self.cards_visiveis().filter(projeto__arquivado=False, projeto__is_system=False)
+        cards = self.cards_visiveis().filter(pk__in=cards_fora_do_arquivo(), projeto__is_system=False)
         delivered = cards.filter(status='finalizado', finalizado_em__isnull=False)
         # Tipo de data do filtro: default 'delivered' (relatório executivo é
         # sobre entregas), opcional 'created' (criação).

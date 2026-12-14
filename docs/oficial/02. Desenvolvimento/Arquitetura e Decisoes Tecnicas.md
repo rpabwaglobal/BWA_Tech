@@ -164,11 +164,21 @@ Prioridade, Área e Tipo ganharam listas novas, mas **os cards antigos guardam v
 
 ### Card único entre sprints *(dez/2026, não lançado)*
 
-`Card.sprint` é a resposta para "em que sprint está este card": **nenhuma leitura chega à sprint pelo projeto**, porque os cadastros de projeto (hoje um por sprint) serão unidos. `tests_sprint_do_card` varre o código e falha se uma leitura voltar pelo caminho antigo. `Card.save()` e `Project.save()` mantêm a coluna; quem usar `queryset.update()` em projeto ou sprint precisa gravá-la junto.
+`Card.sprint` é a resposta para "em que sprint está este card": **nenhuma leitura chega à sprint pelo projeto**, porque o projeto é um só e avança de sprint. `tests_sprint_do_card` varre o código e falha se uma leitura voltar pelo caminho antigo. `Card.save()` e `Project.save()` mantêm a coluna; quem usar `queryset.update()` em projeto ou sprint precisa gravá-la junto.
 
 `CardSprintHistorico` guarda uma linha por card e por sprint fechada (estado, responsável, datas e projeto). A virada grava as linhas **antes** de mover (ligação `virada`). Os cards que seguiram são entregues às telas e relatórios como instâncias **só de leitura** montadas a partir dessas linhas (`apps/projects/historico_sprint.py`): `save()` nelas levanta erro, porque gravaria o card de volta na sprint velha.
 
-`ProjetoSprint` registra em quais sprints cada linha de projeto existiu, com a descrição e o arquivamento de cada uma: é o que se perderia ao juntar os cadastros. Enquanto a sprint está aberta vale o próprio projeto; ao ser finalizada, o registro é tirado uma última vez e não muda mais. Na sprint aberta ele pode ficar atrás depois de um `queryset.update()` (arquivamento em massa), o que o encerramento corrige. As migrações `0079` e `0080` criam a tabela e registram o que já existia. Nenhuma tela o lê ainda.
+**A virada leva o mesmo cadastro de projeto adiante** (`Project.seguir_para`): `Project.sprint` passa a dizer só onde o projeto está agora. `Project.sprint` é onde o trabalho novo nasce: a sprint aberta mais antiga em que o projeto está. Um card pode nascer em outra sprint do projeto (`na_sprint`, usado pela tela da sprint planejada). "Criar" um projeto com o nome de um que já existe no setor traz o mesmo cadastro.
+
+**Os cadastros antigos foram juntados** pela migração `0083` (`apps/projects/juntar_projetos.py`): mesmo setor e mesmo nome viram um, que herda cards, etapas, empréstimos, notificações e registros por sprint. **Não tem volta** senão restaurando o backup. Na cópia da produção de 14/12/2026 eram 231 linhas, que viraram 44, sem diferença nas contagens e listas das 16 sprints.
+
+**Arquivamento no passado é o da sprint**, não o de hoje: toda contagem histórica filtra por `cards_fora_do_arquivo()`; quadro, prioridades e painel olham o estado atual.
+
+**Sprint emprestada a outro setor alcança os cards dela**, e não os que o mesmo projeto tem em outras sprints (`_q_herdados`). "Que projetos são desta sprint" se pergunta a `ProjetoSprint.projetos_de`, nunca a `Project.sprint` (há um teste-guarda), e a sprint encerrada apresenta o projeto com a sprint e a descrição de então (`apresentar_na_sprint`). Na API, o projeto traz `sprints` (todas por onde passou), e o `projeto_detail` de um card mostra a sprint **do card**, que é o que decide se ele está em sprint encerrada.
+
+Apagar uma sprint apaga os cards dela; o projeto volta para a sprint anterior em que existiu, e só é apagado junto se ela era a única.
+
+`ProjetoSprint` registra em quais sprints cada linha de projeto existiu, com a descrição e o arquivamento de cada uma: é o que se perderia ao juntar os cadastros. Enquanto a sprint está aberta vale o próprio projeto; ao ser finalizada, o registro é tirado uma última vez e não muda mais. Na sprint aberta ele pode ficar atrás depois de um `queryset.update()` (arquivamento em massa), o que o encerramento corrige. As migrações `0079` e `0080` criam a tabela e registram o que já existia; a `0082` muda só o comportamento de exclusão.
 
 A lista `GET /api/cards/?projeto=<id>` só inclui esses retratos com `incluir_passagens=1`: quem lista cards para trabalhar neles não pode receber um retrato como se fosse o card. Eles vêm com `seguiu_para` e `projeto_atual`.
 

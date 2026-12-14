@@ -62,6 +62,8 @@ export type Project = {
   /** UUID do usuário que arquivou (FK para AUTH_USER_MODEL). */
   arquivado_por?: string | null;
   arquivado_por_name?: string | null;
+  /** Todas as sprints em que o projeto existiu; `sprint` é só a atual. */
+  sprints?: Array<string | number>;
   cards_count?: number;
   cards_entregues_count?: number;
   cards_em_desenvolvimento_count?: number;
@@ -105,6 +107,8 @@ export type BulkDeletePreview = {
 export type BulkActionResult = {
   requested: number;
   blocked_system_projects: number;
+  /** Arquivar: nomes dos que ficaram por terem card em aberto (PRD RF9). */
+  com_cards_em_aberto?: string[];
   // Cada action retorna sua chave específica de contagem ('arquivados',
   // 'desarquivados' ou 'deleted_projects'); somos liberais aqui.
   arquivados?: number;
@@ -183,6 +187,11 @@ export const projectService = {
   /** Lista APENAS projetos arquivados (tab Arquivados). Backend retorna ordenado
    * por `arquivado_em desc`. Sem paginação real (fetchAllPaginated percorre todas
    * as páginas); aceitável para a escala atual de arquivados (<centenas). */
+  /** Arquivados junto: para contar o passado, em que eles trabalharam. */
+  async getAllComArquivados(): Promise<Project[]> {
+    return fetchAllPaginated<Project>('/projects/?arquivado=all');
+  },
+
   async getArchived(): Promise<Project[]> {
     return fetchAllPaginated<Project>('/projects/?arquivado=true');
   },

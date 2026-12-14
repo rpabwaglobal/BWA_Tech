@@ -7,8 +7,9 @@ from django.db import models, transaction
 from django.utils import timezone
 
 from .historico_sprint import fotografar
-from .models import (Sprint, Project, ProjectCompartilhamento, Card, CardStatus,
-                     ProjectStatus, KanbanStage, ProjectKanbanStageConfig, CardLog,
+from .models import (
+    ProjetoSprint,Sprint, Project, ProjectCompartilhamento, Card, CardStatus,
+                     KanbanStage, ProjectKanbanStageConfig, CardLog,
                      CardLogEventType, CARD_STATUS_FECHADOS,
                      CardSprintHistorico)
 
@@ -35,6 +36,7 @@ def _mover_card_para_sprint(card: Card, novo_projeto: Project, sprint_origem: Sp
     antes (`fotografar`).
     """
     card.projeto = novo_projeto
+    card.sprint = sprint_destino
     # Trocar de projeto aqui é a virada, não uma edição de alguém: sem a marca, o
     # signal escreveria uma linha de "card alterado" na timeline.
     card._from_sprint_replication = True
@@ -156,7 +158,7 @@ def dedupe_cards_mesmo_nome_no_projeto(project_id: int) -> list[int]:
 def dedupe_cards_mesmo_nome_em_todos_projetos_da_sprint(sprint_id: int) -> list[int]:
     """Roda dedupe por nome em cada projeto da sprint; retorna todos os IDs removidos."""
     removed: list[int] = []
-    for pid in Project.objects.filter(sprint_id=sprint_id).values_list("id", flat=True):
+    for pid in ProjetoSprint.projetos_de([sprint_id]).values_list("projeto_id", flat=True):
         removed.extend(dedupe_cards_mesmo_nome_no_projeto(pid))
     return removed
 
@@ -317,6 +319,50 @@ def get_proxima_sprint(sprint):
     return proxima
 
 
+def projeto_de_mesmo_nome(nome, sprint):
+    """O cadastro que já existe com esse nome no setor da sprint, ou `None`.
+
+    O projeto é um só em todas as sprints (RF9): quem "cria" de novo um projeto
+    que já existiu recebe o mesmo. Havendo repetidos (de antes da junção), vale
+    o que está mais adiante.
+    """
+    alvo = _norm_nome_projeto(nome)
+    if not alvo:
+        return None
+    candidatos = (
+        Project.objects.filter(setor_id=sprint.setor_id, sprint__is_system=False)
+        .select_related('sprint')
+        .order_by('-sprint__data_inicio', '-pk'))
+    return next((p for p in candidatos if _norm_nome_projeto(p.nome) == alvo), None)
+
+
+def trazer_projeto_para_sprint(projeto, sprint):
+    """Põe o projeto na `sprint` sem tirar card de lugar nenhum.
+
+    `Project.sprint` é onde o trabalho NOVO nasce: a sprint aberta mais antiga
+    em que o projeto está; sem nenhuma aberta, a mais recente.
+    """
+    atual = projeto.sprint  # sprint-do-projeto: onde o projeto esta
+    if atual.pk == sprint.pk:
+        return
+
+    # Passado o fechamento, a sprint já não recebe trabalho, mesmo antes de a
+    # virada marcá-la como finalizada.
+    agora = timezone.now()
+
+    def encerrada(s):
+        return s.finalizada or s.fechamento_em <= agora
+
+    if encerrada(atual):
+        avanca = not encerrada(sprint) or atual.data_inicio < sprint.data_inicio
+    else:
+        avanca = not encerrada(sprint) and sprint.data_inicio < atual.data_inicio
+    if avanca:
+        projeto.seguir_para(sprint)
+    else:
+        ProjetoSprint.registrar(projeto, sprint.pk)
+
+
 def finalizar_sprint_replicacao(sprint, criado_por_user=None):
     """
     Executa a lógica de finalização: registra como cada card estava, leva os
@@ -341,7 +387,6 @@ def finalizar_sprint_replicacao(sprint, criado_por_user=None):
         return None
 
     nao_entregues = [CardStatus.FINALIZADO, CardStatus.INVIABILIZADO]
-    projetos_concluidos = {ProjectStatus.ENTREGUE, ProjectStatus.HOMOLOGADO}
 
     with transaction.atomic():
         projetos_criados = 0
@@ -351,7 +396,8 @@ def finalizar_sprint_replicacao(sprint, criado_por_user=None):
         # Cache por nome normalizado para evitar duplicação na sprint destino
         projetos_destino_por_nome = {
             _norm_nome_projeto(p.nome): p
-            for p in Project.objects.filter(sprint=proxima).select_related("sprint")
+            for p in Project.objects.filter(
+                pk__in=ProjetoSprint.projetos_de([proxima.pk])).select_related("sprint")
         }
 
         # ANTES de mover: a foto é o que a sprint fechada vai mostrar.
@@ -361,81 +407,48 @@ def finalizar_sprint_replicacao(sprint, criado_por_user=None):
             sprint,
         )
 
-        for project in sprint.projects.all():
-            cards_pendentes = project.cards.exclude(status__in=nao_entregues)
-            project_nao_concluido = project.status not in projetos_concluidos
+        for project in Project.objects.filter(pk__in=ProjetoSprint.projetos_de([sprint.pk])):
+            # O registro também lista quem já passou e seguiu: os cards pendentes
+            # são sempre os DESTA sprint.
+            cards_pendentes = list(
+                project.cards.filter(sprint=sprint).exclude(status__in=nao_entregues))
 
-            # O projeto segue para a sprint seguinte quando:
-            # 1) há cards não concluídos, ou
-            # 2) o próprio projeto ainda não está concluído.
-            # Em ambos os casos, mantém o projeto original na sprint passada.
-            if not cards_pendentes.exists() and not project_nao_concluido:
+            # O projeto segue de sprint em sprint até ser arquivado (PRD RF9),
+            # concluído ou não. Arquivado só segue se sobrou card pendente, para
+            # nada ficar preso numa sprint encerrada.
+            if project.arquivado and not cards_pendentes:
                 continue
 
             nome_norm = _norm_nome_projeto(project.nome)
-            novo_projeto = projetos_destino_por_nome.get(nome_norm)
-            if novo_projeto:
-                projetos_reutilizados += 1
-            else:
-                novo_projeto = Project.objects.create(
-                    nome=project.nome,
-                    descricao=project.descricao or '',
-                    sprint=proxima,
-                    gerente_atribuido=project.gerente_atribuido,
-                    desenvolvedor=project.desenvolvedor,
-                    status=ProjectStatus.CRIADO,
-                    # Donos acompanham o projeto de uma sprint para a outra (RF13).
-                    dono=project.dono,
-                    segundo_dono=project.segundo_dono,
-                    # `is_system` ACOMPANHA. Sem isto o projeto sistemico
-                    # (Sugestoes, Suporte, Descartados) renascia como projeto de
-                    # trabalho comum a cada virada, e toda regra que depende da
-                    # flag parava de valer a partir dali, em silencio. Medido na
-                    # base antes do conserto: "Sugestoes" marcado ate a sprint 6
-                    # e desmarcado da 7 em diante, com 5 cards em projetos que
-                    # deveriam ser sistemicos e nao eram.
-                    is_system=project.is_system,
-                )
-                projetos_destino_por_nome[nome_norm] = novo_projeto
+            destino = projetos_destino_por_nome.get(nome_norm)
+            if destino is None or destino.pk == project.pk:
+                destino = project
+                if project.sprint.data_inicio < proxima.data_inicio:
+                    project.seguir_para(proxima)
+                else:
+                    ProjetoSprint.registrar(project, proxima.pk)
+                projetos_destino_por_nome[nome_norm] = project
                 projetos_criados += 1
-            # O compartilhamento entre setores acompanha o trabalho pendente,
-            # COM O NÍVEL: quem tinha o projeto só para leitura não pode ganhar
-            # edição de brinde na virada da sprint. No projeto reutilizado é
-            # união — um vínculo que já existe no destino não é rebaixado.
-            ja_no_destino = set(
-                novo_projeto.compartilhamentos.values_list('setor_id', flat=True))
-            ProjectCompartilhamento.objects.bulk_create([
-                ProjectCompartilhamento(
-                    project=novo_projeto, setor_id=c.setor_id, nivel=c.nivel,
-                    compartilhado_por=c.compartilhado_por)
-                for c in project.compartilhamentos.all()
-                if c.setor_id not in ja_no_destino
-            ])
-
-            # AS COLUNAS DO QUADRO TAMBEM ACOMPANHAM O TRABALHO.
-            #
-            # Sem isto o projeto chegava na sprint nova SEM as etapas
-            # personalizadas, e o modo de falha era mudo: o card e replicado
-            # carregando `status = <key da etapa>`, mas o quadro so desenha
-            # coluna que tenha ProjectKanbanStageConfig. O projeto novo nascia
-            # com zero configs, entao `_ensure_project_default_kanban_config`
-            # criava as SEIS PADRAO na primeira abertura — e todo card que
-            # estivesse numa etapa personalizada sumia da tela sem erro, sem
-            # log e sem ter sido perdido.
-            #
-            # Recriar a coluna a mao "resolvia" porque a KanbanStage e um
-            # catalogo GLOBAL: ela nunca foi apagada, so tinha perdido o
-            # vinculo com este projeto. Refeito o vinculo, os cards reapareciam
-            # na hora, com o status que sempre tiveram.
-            #
-            # get_or_create por (project, stage), igual ao compartilhamento
-            # acima: no projeto reutilizado isto e uniao, nao substituicao.
-            merge_project_kanban_into(novo_projeto, project)
+            else:
+                # Já há um projeto de mesmo nome lá (cadastro antigo, de antes da
+                # junção): o trabalho pendente vai para ele, com o empréstimo
+                # entre setores (e o nível) e as colunas do quadro.
+                projetos_reutilizados += 1
+                ja_no_destino = set(
+                    destino.compartilhamentos.values_list('setor_id', flat=True))
+                ProjectCompartilhamento.objects.bulk_create([
+                    ProjectCompartilhamento(
+                        project=destino, setor_id=c.setor_id, nivel=c.nivel,
+                        compartilhado_por=c.compartilhado_por)
+                    for c in project.compartilhamentos.all()
+                    if c.setor_id not in ja_no_destino
+                ])
+                merge_project_kanban_into(destino, project)
 
             for card in cards_pendentes:
                 _mover_card_para_sprint(
                     card,
-                    novo_projeto,
+                    destino,
                     sprint,
                     proxima,
                     usuario_fechamento=criado_por_user,
@@ -465,71 +478,49 @@ def sprint_em_andamento_do_setor(setor_id):
 
 
 def reancorar_card_na_sprint(card, sprint_destino):
-    """Move o card para `sprint_destino`, casando o projeto pelo nome.
+    """Move o card para `sprint_destino` (reabertura).
 
-    Card não aponta para sprint: ele pertence a um Project, e o Project é que
-    pertence à Sprint. Mover um card de sprint é, portanto, reancorá-lo num
-    projeto de mesmo nome na sprint destino — exatamente o que
-    `finalizar_sprint_replicacao` já faz ao virar a sprint, e por isso a regra
-    de casamento é a MESMA (`_norm_nome_projeto`): duas implementações do mesmo
-    pareamento acabariam divergindo, e aí o mesmo projeto viraria dois.
+    O projeto é o mesmo cadastro em todas as sprints (RF9): se ainda não está na
+    sprint destino, avança até ela. Enquanto houver cadastros repetidos, de antes
+    da junção, o card vai para o de mesmo nome que já esteja lá.
 
-    Diferente da replicação, aqui o card é MOVIDO e não copiado: a decisão do
-    dono do produto é que a métrica conte na sprint em que o card foi reaberto.
-    A sprint de origem perde a entrega, o que está correto — se o trabalho
-    voltou, ele não estava concluído.
+    A decisão do dono do produto é que a métrica conte na sprint em que o card
+    foi reaberto. A sprint de origem perde a entrega, o que está correto — se o
+    trabalho voltou, ele não estava concluído.
 
-    Devolve (projeto_destino, criou_projeto). Se o card já está na sprint
-    destino, não faz nada.
+    Devolve (projeto_destino, criou_projeto); o segundo é sempre False, porque
+    nenhum projeto é criado aqui. Se o card já está na sprint, não faz nada.
     """
     projeto_atual = card.projeto
-    if projeto_atual and projeto_atual.sprint_id == sprint_destino.pk:
+    if card.sprint_id == sprint_destino.pk:
         return projeto_atual, False
 
-    nome_norm = _norm_nome_projeto(projeto_atual.nome) if projeto_atual else ''
+    # Havendo lá outro cadastro de mesmo nome (de antes da junção), é para ele
+    # que o card vai; senão o próprio projeto segue.
+    nome_norm = _norm_nome_projeto(projeto_atual.nome)
     destino = next(
-        (p for p in Project.objects.filter(sprint=sprint_destino)
+        (p for p in Project.objects.filter(
+            pk__in=ProjetoSprint.projetos_de([sprint_destino.pk]))
          if _norm_nome_projeto(p.nome) == nome_norm),
-        None,
+        projeto_atual,
     )
-    criou = False
-    if destino is None:
-        destino = Project.objects.create(
-            nome=projeto_atual.nome,
-            descricao=projeto_atual.descricao or '',
-            sprint=sprint_destino,
-            gerente_atribuido=projeto_atual.gerente_atribuido,
-            desenvolvedor=projeto_atual.desenvolvedor,
-            status=ProjectStatus.CRIADO,
-            setor=sprint_destino.setor,
-            dono=projeto_atual.dono,
-            segundo_dono=projeto_atual.segundo_dono,
-            # Mesmo motivo do outro caminho de replicacao: a flag acompanha, ou
-            # o projeto sistemico volta a contar como trabalho na sprint nova.
-            is_system=projeto_atual.is_system,
-        )
-        criou = True
-        # O empréstimo entre setores acompanha o trabalho, COM o nível — quem
-        # tinha o projeto só para leitura não ganha edição na mudança de sprint.
-        ProjectCompartilhamento.objects.bulk_create([
-            ProjectCompartilhamento(
-                project=destino, setor_id=c.setor_id, nivel=c.nivel,
-                compartilhado_por=c.compartilhado_por)
-            for c in projeto_atual.compartilhamentos.all()
-        ])
 
     # A sprint fechada de onde ele sai continua mostrando o card: se ainda não há
     # registro (sprint fechada sem virada), tira agora, do que está no banco.
-    if projeto_atual and projeto_atual.sprint and projeto_atual.sprint.finalizada:
-        if not CardSprintHistorico.objects.filter(
-                card_id=card.pk, sprint_id=projeto_atual.sprint_id).exists():
+    origem = card.sprint
+    if origem and origem.finalizada:
+        if not CardSprintHistorico.objects.filter(card_id=card.pk, sprint=origem).exists():
             fotografar(
                 Card.objects.filter(pk=card.pk).select_related('projeto', 'responsavel'),
-                projeto_atual.sprint,
+                origem,
             )
 
+    if destino.pk == projeto_atual.pk:
+        trazer_projeto_para_sprint(destino, sprint_destino)
+
     card.projeto = destino
-    return destino, criou
+    card.sprint = sprint_destino
+    return destino, False
 
 
 # Texto do histórico da desatribuição. A primeira linha usa DELIBERADAMENTE o
@@ -654,10 +645,8 @@ def desatribuir_cards_de_usuario_desativado(user, operador=None) -> int:
         # na mesma sprint seriam N recargas da mesma coisa.
         representativos = {}
         for c in cards:
-            projeto = getattr(c, 'projeto', None)
-            sprint_id = getattr(projeto, 'sprint_id', None) if projeto else None
-            if sprint_id is not None:
-                representativos.setdefault(sprint_id, c)
+            if c.sprint_id is not None:
+                representativos.setdefault(c.sprint_id, c)
 
         if representativos:
             cards_por_sprint = list(representativos.values())

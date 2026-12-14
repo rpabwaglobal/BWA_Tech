@@ -216,9 +216,22 @@ class ViradaDeSprintTests(APITestCase):
         self._virar()
         base = f'/api/cards/?projeto={self.projeto.pk}'
 
+        # O card seguiu no MESMO projeto: a lista dele o mostra vivo, uma vez
+        # só — o retrato ao lado seria o mesmo card duas vezes.
+        for url in (base, base + '&incluir_passagens=1'):
+            linhas = self.client.get(url).json()['results']
+            self.assertEqual([c['seguiu_para'] for c in linhas], [None])
+
+    def test_quem_mudou_de_projeto_aparece_no_antigo_quando_pedido(self):
+        outro = Project.objects.create(nome=self.projeto.nome, sprint=self.nova, status='criado')
+        self._card()
+        self._virar()
+        base = f'/api/cards/?projeto={self.projeto.pk}'
+
         self.assertEqual(self.client.get(base).json()['results'], [])
         com = self.client.get(base + '&incluir_passagens=1').json()['results']
         self.assertEqual([c['seguiu_para'] for c in com], ['Sprint seguinte'])
+        self.assertEqual(Card.objects.get().projeto_id, outro.pk)
 
     def test_o_retrato_nao_se_grava(self):
         """Um `save()` no retrato devolveria o card para a sprint velha."""

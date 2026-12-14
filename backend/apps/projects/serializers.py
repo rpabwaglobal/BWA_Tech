@@ -6,6 +6,8 @@ import unicodedata
 from types import SimpleNamespace
 from apps.accounts.models import SetorCatalogo
 from .models import (
+    CARD_STATUS_FECHADOS,
+    ProjetoSprint,
     Sprint,
     Project,
     KanbanStage,
@@ -48,7 +50,7 @@ from apps.accounts.scoping import (cards_editaveis, projetos_editaveis,
                                    scope_cards, scope_projects, scope_sprints,
                                    scope_users, sprints_editaveis)
 from .campos_novos import exige_campos_novos
-from .historico_sprint import situacoes_de_quem_seguiu
+from .historico_sprint import arquivados_em_sprint_encerrada, situacoes_de_quem_seguiu
 from .prazo import entregue_atrasado
 from .dev_time_format import format_minutos_uteis, format_segundos_corridos
 from .services import sprint_conflitante_na_janela
@@ -221,7 +223,7 @@ class SprintSerializer(serializers.ModelSerializer):
     fechamento_em = serializers.DateTimeField()
     # Compatível com telas antigas: só o dia final (derivado de fechamento_em)
     data_fim = serializers.SerializerMethodField(read_only=True)
-    projects_count = serializers.IntegerField(source='projects.count', read_only=True)
+    projects_count = serializers.IntegerField(source='projetos_registrados.count', read_only=True)
     cards_total = serializers.IntegerField(read_only=True)
     cards_finalizados = serializers.IntegerField(read_only=True)
     cards_inviabilizados = serializers.IntegerField(read_only=True)
@@ -241,7 +243,8 @@ class SprintSerializer(serializers.ModelSerializer):
         if obj.finalizada and 'cards_total' in dados:
             if not hasattr(self, '_seguiram'):
                 self._seguiram = situacoes_de_quem_seguiu('sprint_id')
-            _somar_quem_seguiu(dados, self._seguiram.get(obj.pk, ()))
+            _somar_quem_seguiu(
+                dados, [s[:3] for s in self._seguiram.get(obj.pk, ())])
         return dados
 
     def get_supervisor_name(self, obj):
@@ -391,6 +394,9 @@ class SprintSerializer(serializers.ModelSerializer):
 
 class ProjectSerializer(serializers.ModelSerializer):
     sprint_detail = SprintSerializer(source='sprint', read_only=True)
+    # Todas as sprints em que o projeto existiu (RF9). `sprint` diz só onde ele
+    # está agora; "é desta sprint?" se responde por aqui.
+    sprints = serializers.SerializerMethodField()
     gerente_name = serializers.SerializerMethodField()
     desenvolvedor_name = serializers.SerializerMethodField()
     arquivado_por_name = serializers.SerializerMethodField()
@@ -400,11 +406,21 @@ class ProjectSerializer(serializers.ModelSerializer):
     def to_representation(self, obj):
         dados = super().to_representation(obj)
         # Mesma soma da sprint: o projeto de uma sprint fechada conta também os
-        # cards que seguiram adiante (RF9).
+        # cards que seguiram adiante (RF9). Apresentado dentro de uma sprint,
+        # conta todos os que saíram dela; fora disso, só os que foram para outro
+        # projeto, porque os demais já são contados ao vivo nele mesmo.
+        sprint_vista = getattr(obj, 'sprint_vista', None)
+        # O projeto atravessa as sprints com os cards de todas elas; dentro de
+        # uma sprint, o total é só o dela.
+        if sprint_vista is not None and 'cards_count' in dados:
+            dados['cards_count'] = obj.cards.filter(sprint_id=sprint_vista).count()
         if obj.sprint_id and obj.sprint.finalizada:
             if not hasattr(self, '_seguiram'):
-                self._seguiram = situacoes_de_quem_seguiu('projeto_id')
-            for status, _data_fim, finalizado_em in self._seguiram.get(obj.pk, ()):
+                self._seguiram = situacoes_de_quem_seguiu('projeto_id', 'sprint_id')
+            for status, _data_fim, finalizado_em, atual in self._seguiram.get(
+                    (obj.pk, obj.sprint_id), ()):
+                if sprint_vista is None and atual == obj.pk:
+                    continue
                 if 'cards_count' in dados:
                     dados['cards_count'] += 1
                 if (status == CardStatus.FINALIZADO and finalizado_em
@@ -413,6 +429,19 @@ class ProjectSerializer(serializers.ModelSerializer):
                 if status == CardStatus.EM_DESENVOLVIMENTO and 'cards_em_desenvolvimento_count' in dados:
                     dados['cards_em_desenvolvimento_count'] += 1
         return dados
+
+    def get_sprints(self, obj):
+        # Fora as sprints em que ele estava arquivado: a encerrada vale o
+        # registro; na aberta, arquivado fica só onde tem card encerrado
+        # (como `filtro_de_arquivado`).
+        com_entrega = set()
+        if obj.arquivado:
+            com_entrega = set(Card.objects.filter(
+                projeto_id=obj.pk, status__in=CARD_STATUS_FECHADOS)
+                .values_list('sprint_id', flat=True))
+        return [r.sprint_id for r in obj.sprints_do_projeto.all()
+                if not (r.arquivado if r.sprint.finalizada
+                        else obj.arquivado and r.sprint_id not in com_entrega)]
 
     def get_dono_name(self, obj):
         return format_user_name(obj.dono) if obj.dono_id else None
@@ -504,7 +533,7 @@ class ProjectSerializer(serializers.ModelSerializer):
             sprint_id = self.initial_data.get('sprint')
             if sprint_id:
                 # Verificar se algum projeto existente está na mesma sprint
-                same_sprint = existing.filter(sprint_id=sprint_id)
+                same_sprint = existing.filter(pk__in=ProjetoSprint.projetos_de([sprint_id]))
                 if same_sprint.exists():
                     raise serializers.ValidationError(
                         f"Já existe um projeto com o nome '{value}' nesta sprint."
@@ -514,7 +543,7 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Project
-        fields = ['id', 'nome', 'descricao', 'sprint', 'sprint_detail', 'gerente_atribuido',
+        fields = ['id', 'nome', 'descricao', 'sprint', 'sprint_detail', 'sprints', 'gerente_atribuido',
                  'gerente_name', 'desenvolvedor', 'desenvolvedor_name', 'status', 'status_display',
                  'data_criacao', 'data_avaliacao', 'data_atribuicao_gerente',
                  'data_inicio_desenvolvimento', 'data_entrega', 'data_homologacao',
@@ -666,7 +695,7 @@ class CardPinSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 'Não é possível fixar cards de projetos arquivados.'
             )
-        sprint = getattr(card.projeto, 'sprint', None) if card.projeto_id else None
+        sprint = card.sprint
         if sprint is None:
             raise serializers.ValidationError('O card precisa estar vinculado a uma sprint.')
         if sprint.finalizada:
@@ -697,6 +726,10 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
     # de gravar e o leva à linha do log via `_log_motivo`.
     motivo_inviabilizacao = serializers.CharField(
         write_only=True, required=False, allow_blank=True, max_length=1000)
+    # Em que sprint o card nasce, quando não é a atual do projeto (RF9). Só na
+    # criação: depois, o card muda de sprint pela virada ou pela reabertura.
+    na_sprint = serializers.PrimaryKeyRelatedField(
+        queryset=Sprint.objects.all(), write_only=True, required=False, allow_null=True)
     responsavel_name = serializers.SerializerMethodField()
     responsavel_role = serializers.SerializerMethodField()
     responsavel_profile_picture_url = serializers.SerializerMethodField()
@@ -707,6 +740,24 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
     solicitante_nome = serializers.CharField(read_only=True)
     contato_nome = serializers.CharField(read_only=True)
     contato_setor = serializers.CharField(read_only=True)
+
+    def to_representation(self, obj):
+        """`projeto_detail` visto da sprint do CARD.
+
+        O projeto avança de sprint e o card entregue fica para trás: é pela
+        sprint dele que a tela decide se está encerrado (reabrir, mudar prazo).
+        """
+        dados = super().to_representation(obj)
+        projeto = dados.get('projeto_detail')
+        if projeto and obj.sprint_id and obj.projeto.sprint_id != obj.sprint_id:
+            if not hasattr(self, '_sprints_dos_cards'):
+                self._sprints_dos_cards = {}
+            if obj.sprint_id not in self._sprints_dos_cards:
+                self._sprints_dos_cards[obj.sprint_id] = SprintSerializer(obj.sprint).data
+            projeto['sprint'] = obj.sprint_id
+            projeto['sprint_detail'] = self._sprints_dos_cards[obj.sprint_id]
+        return dados
+
 
     def get_responsavel_name(self, obj):
         return format_user_name(obj.responsavel)
@@ -841,8 +892,29 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
             # forma do payload de erro que o frontend já trata.
             raise serializers.ValidationError({'status': ['Status inválido.']})
 
+    def _validar_projeto_arquivado(self, attrs):
+        """Projeto arquivado não ganha trabalho em aberto: nem card novo, nem
+        card encerrado que volta."""
+        projeto = attrs.get('projeto') or (self.instance.projeto if self.instance else None)
+        if projeto is None or not projeto.arquivado:
+            return
+        anterior = self.instance.status if self.instance else None
+        novo = attrs.get('status', anterior)
+        reabre = anterior in CARD_STATUS_FECHADOS and novo not in CARD_STATUS_FECHADOS
+        if self.instance is None or reabre:
+            raise serializers.ValidationError(
+                {'projeto': ['Projeto arquivado. Desarquive antes de criar ou reabrir card.']})
+
     def validate(self, attrs):
+        na_sprint = attrs.pop('na_sprint', None)
+        if na_sprint and self.instance is None:
+            if na_sprint.finalizada or not ProjetoSprint.objects.filter(
+                    projeto=attrs.get('projeto'), sprint=na_sprint).exists():
+                raise serializers.ValidationError(
+                    {'na_sprint': 'O projeto não está nesta sprint, ou ela já foi encerrada.'})
+            attrs['sprint'] = na_sprint
         self._validar_status_no_board(attrs)
+        self._validar_projeto_arquivado(attrs)
         status = attrs.get('status')
         if status is None and self.instance is not None:
             status = self.instance.status
@@ -1342,7 +1414,7 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
 
     class Meta:
         model = Card
-        fields = ['id', 'nome', 'descricao', 'script_url', 'projeto', 'projeto_detail', 
+        fields = ['id', 'nome', 'descricao', 'script_url', 'projeto', 'projeto_detail', 'na_sprint', 
                  'area', 'area_display', 'tipo', 'tipo_display',
                  'responsavel', 'responsavel_name', 'responsavel_role', 'responsavel_profile_picture_url',
                  'criado_por', 'criado_por_name', 'criado_por_profile_picture_url',
@@ -1471,8 +1543,16 @@ class CardMetricsSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
     """
     projeto_nome = serializers.CharField(source='projeto.nome', read_only=True)
     projeto_is_system = serializers.BooleanField(source='projeto.is_system', read_only=True)
-    projeto_arquivado = serializers.BooleanField(source='projeto.arquivado', read_only=True)
-    sprint = serializers.PrimaryKeyRelatedField(source='projeto.sprint', read_only=True)
+    # Arquivado NA SPRINT do card: arquivar o projeto hoje não apaga o passado.
+    projeto_arquivado = serializers.SerializerMethodField()
+    sprint = serializers.PrimaryKeyRelatedField(read_only=True)
+
+    def get_projeto_arquivado(self, obj):
+        if not (obj.sprint_id and obj.sprint.finalizada):
+            return obj.projeto.arquivado and obj.status not in CARD_STATUS_FECHADOS
+        if not hasattr(self, '_arquivados'):
+            self._arquivados = arquivados_em_sprint_encerrada()
+        return (obj.projeto_id, obj.sprint_id) in self._arquivados
 
     class Meta:
         model = Card
@@ -2074,8 +2154,7 @@ class CardScoreSerializer(serializers.ModelSerializer):
         return obj.card.responsavel.role if obj.card.responsavel_id else None
 
     def _sprint(self, obj):
-        projeto = getattr(obj.card, 'projeto', None)
-        return getattr(projeto, 'sprint', None) if projeto else None
+        return obj.card.sprint
 
     def get_sprint_nome(self, obj):
         sprint = self._sprint(obj)
@@ -2129,10 +2208,10 @@ class CardPickerSerializer(serializers.ModelSerializer):
         return obj.responsavel.role if obj.responsavel_id else None
 
     def get_sprint(self, obj):
-        return obj.projeto.sprint_id if (obj.projeto_id and obj.projeto.sprint_id) else None
+        return obj.sprint_id
 
     def get_sprint_nome(self, obj):
-        sprint = getattr(obj.projeto, 'sprint', None) if obj.projeto_id else None
+        sprint = obj.sprint
         return sprint.nome if sprint else None
 
     def get_score_final(self, obj):

@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
+from corsheaders.defaults import default_headers
 from pathlib import Path
 import os
 from django.core.exceptions import ImproperlyConfigured
@@ -341,6 +342,10 @@ else:
     CORS_ALLOWED_ORIGINS = list(dict.fromkeys(_env_origins))
 
 CORS_ALLOW_CREDENTIALS = True
+# A tela da sprint manda `Cache-Control: no-cache` para furar o cache do
+# navegador depois de uma mudança. Sem o cabeçalho liberado, quando front e API
+# são origens diferentes (o dev local) o preflight barra o pedido inteiro.
+CORS_ALLOW_HEADERS = (*default_headers, 'cache-control')
 CORS_EXPOSE_HEADERS = ['Content-Type', 'Authorization']
 # Cache de preflight CORS no browser. Em dev manter baixo (60s) porque o
 # browser cacheia decisões "negativas" também — uma vez que o backend

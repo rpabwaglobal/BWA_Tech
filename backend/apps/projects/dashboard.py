@@ -35,6 +35,7 @@ from rest_framework.views import APIView
 from apps.accounts.permissions import PodeVerConteudo, ids_que_executam_o_trabalho
 from apps.accounts.scoping import scope_cards, scope_projects, scope_sprints
 
+from .historico_sprint import cards_fora_do_arquivo
 from .models import Card, CardStatus, Project, ProjectStatus, Sprint
 from .serializers import CardKanbanSerializer, ProjectSerializer, SprintSerializer
 from .services import sprint_esta_em_andamento_janela
@@ -108,20 +109,26 @@ class DashboardResumoView(APIView):
 
         # `cards_entregues_count` é anotação do ProjectSerializer; aqui a soma
         # sai direto do banco, sem trazer projeto nenhum para a memória.
-        entregues_total = Card.objects.filter(
-            projeto__in=projetos_qs, status=CardStatus.FINALIZADO
-        ).count()
-        entregues_ativas = Card.objects.filter(
-            projeto__in=projetos_qs, sprint_id__in=ids_em_andamento,
-            status=CardStatus.FINALIZADO,
+        # Nos CARDS o arquivamento não apaga o que foi feito: conta a mesma
+        # regra das sprints (`cards_fora_do_arquivo`).
+        todos_os_projetos = scope_projects(
+            Project.objects.all(), usuario
+        ).exclude(is_system=True, sprint__is_system=True)
+        cards_contaveis = Card.objects.filter(
+            pk__in=cards_fora_do_arquivo(), projeto__in=todos_os_projetos)
+        entregues_total = cards_contaveis.filter(status=CardStatus.FINALIZADO).count()
+        entregues_ativas = cards_contaveis.filter(
+            sprint_id__in=ids_em_andamento, status=CardStatus.FINALIZADO,
         ).count()
 
         projetos_ativos_qs = projetos_qs.filter(sprint_id__in=ids_em_andamento)
         total_projetos_ativos = projetos_ativos_qs.count()
 
         # ── Cards das sprints em andamento ─────────────────────────────────
+        # Pela sprint do CARD: o projeto é um só em todas as sprints, e filtrar
+        # por ele traria o histórico inteiro dele.
         cards_qs = scope_cards(
-            Card.objects.filter(projeto__in=projetos_ativos_qs), usuario
+            cards_contaveis.filter(sprint_id__in=ids_em_andamento), usuario
         )
 
         # UMA consulta para todas as contagens por status. Antes eram dezenas de
