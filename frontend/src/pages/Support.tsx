@@ -2589,8 +2589,8 @@ export function ChamadoDetailDialog({
               {empresaParsed ? (
                 <div className="flex flex-col gap-[10px]">
                   <EmpresaField label="Nome" value={empresaParsed.nome} />
-                  <EmpresaField label="CNPJ" value={empresaParsed.cnpj} />
-                  <EmpresaField label="UUID" value={empresaParsed.uuid} />
+                  {empresaParsed.cnpj && <EmpresaField label="CNPJ" value={empresaParsed.cnpj} />}
+                  {empresaParsed.uuid && <EmpresaField label="UUID" value={empresaParsed.uuid} />}
                 </div>
               ) : (
                 <p className="text-sm text-[var(--color-muted-foreground)]">—</p>

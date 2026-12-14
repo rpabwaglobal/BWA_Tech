@@ -120,7 +120,7 @@ Em ordem de gravidade. O detalhamento de cada item está em [`01. Planejamento/P
 
 - **Acoplamento por nome literal.** Há comparações `projeto.nome == 'Sugestões'` em signals e viewsets, apesar de existir `Project.is_system` criado justamente para eliminar isso. **Renomear o projeto no admin cala notificações em silêncio.**
 - **Três regras de força de senha diferentes** no mesmo produto: o backend exige 8 caracteres, o cadastro do frontend exige 12, e a troca de senha valida só o comprimento mínimo.
-- **O frontend só testa lógica pura** (`vitest`, 70 testes em `src/lib/`). Nenhum componente ou tela é testado: regressão de interface é verificada à mão.
+- **O frontend só testa lógica pura** (`vitest`, 73 testes em `src/lib/`). Nenhum componente ou tela é testado: regressão de interface é verificada à mão.
 - **`scripts/sincronizar-banco-dev.ps1` não está versionado** (está no `.gitignore`), mas o `.bat` que o chama afirma o contrário. Num clone novo, o atalho quebra na hora.
 - **O mapeamento de arquitetura (`docs/01-…` a `docs/12-…`, fora desta pasta) está defasado** em vários pontos — ver as divergências listadas no PRD.
 

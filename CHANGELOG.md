@@ -136,6 +136,17 @@ Data: 14/12/2026 · migração de banco: **sim** (`projects.0069` a `0078`, `acc
 - "Data e Hora de Entrega" passou a se chamar **Prazo de Entrega**, com a data de
   conclusão logo abaixo.
 
+## 2.10.2
+
+Data: 14/12/2026 · migração de banco: não
+
+- **A empresa do chamado de Suporte volta a aparecer.** Desde o Portal v6
+  (19/11/2026) o chamado quase sempre chega só com o nome da empresa, sem CNPJ
+  e UUID, e a tela exigia os três para mostrar qualquer coisa: aparecia "—".
+  Agora mostra o nome, e CNPJ e UUID quando vierem.
+- Chamado que o próprio Portal grava como "Não informado" continua assim: a
+  empresa não chega ao BWA Tech.
+
 ---
 
 ## 2.10.1

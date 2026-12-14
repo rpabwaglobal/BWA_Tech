@@ -43,8 +43,12 @@ export type EmpresaParsed = {
 };
 
 /**
- * Parsea o campo empresa, que vem no formato:
+ * Parsea o campo empresa. Desde o Portal v6 (19/11/2026) ele quase sempre traz
+ * SÓ O NOME (ou o texto "Não informado", gravado pelo próprio Portal); o
+ * formato completo ainda aparece em chamados mais antigos:
  *   "SOBRALANA PERFUMES LTDA||41.101.742/0001-90||e1cdab21-...-...||2"
+ *
+ * Exigir as três partes escondia a empresa de quase todo chamado.
  *
  * Separador: `||` (literal). Campos:
  *   0 = nome da empresa
@@ -52,14 +56,13 @@ export type EmpresaParsed = {
  *   2 = UUID
  *   3 = ignorado (número interno)
  *
- * Retorna null se a string for vazia ou não contiver as 3 partes mínimas.
+ * Retorna null só quando não há nada para mostrar.
  */
 export function parseEmpresa(empresa: string | null | undefined): EmpresaParsed | null {
   if (!empresa) return null;
   const parts = empresa.split('||').map((s) => s.trim());
-  if (parts.length < 3) return null;
-  const [nome, cnpj, uuid] = parts;
+  const [nome = '', cnpj = '', uuid = ''] = parts;
   // Trate "vazio em todos" como ausente — evita exibir labels vazios.
   if (!nome && !cnpj && !uuid) return null;
-  return { nome: nome ?? '', cnpj: cnpj ?? '', uuid: uuid ?? '' };
+  return { nome, cnpj, uuid };
 }

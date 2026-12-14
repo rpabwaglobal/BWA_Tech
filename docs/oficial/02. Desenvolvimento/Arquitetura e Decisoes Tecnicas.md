@@ -438,7 +438,7 @@ de verdade.
 - **Backend**: 33 arquivos, ~13.400 linhas. Cobre bem permissões, escopo por setor, replicação de sprint, feedbacks, o disjuntor do portal e os períodos de relatório.
 - **Banco de teste isolado por execução**, senão execuções paralelas se derrubam.
 - **`TransactionTestCase` limpa o seed** das migrações com `TRUNCATE`; com `--keepdb`, o banco fica queimado e o erro aparece numa suíte diferente da que o causou.
-- **Frontend: só lógica pura é testada** (`vitest`, 70 testes em `src/lib/`, `npm test`). Nenhum componente ou tela tem teste: toda verificação de interface é manual.
+- **Frontend: só lógica pura é testada** (`vitest`, 73 testes em `src/lib/`, `npm test`). Nenhum componente ou tela tem teste: toda verificação de interface é manual.
 
 Um padrão de teste que vale citar, porque é o que pega a próxima regressão em vez da anterior: o teste da virada de sprint **compara o modelo inteiro e todas as relações do card, por introspecção, antes e depois**, e falha se a virada mudar qualquer coisa além do projeto e da sprint. Foi a lição da época em que a virada copiava o card e os links se perderam.
 
