@@ -137,15 +137,49 @@ sprint; medido na base, marcava 28 cards que não atrasaram e deixava sem selo o
 ao unificar uma regra espalhada, conferir *qual pergunta* cada ponto respondia
 importa mais que conferir o operador.
 
+### Campos novos do card: lista atual × lista legada *(dez/2026, não lançado)*
+
+Prioridade, Área e Tipo ganharam listas novas, mas **os cards antigos guardam valores que a lista nova não tem** (o PRD proíbe reclassificar sozinho). Por isso `models.py` mantém, para cada campo, os conjuntos `*_ATUAIS` (o que a API aceita escolher) e os legados (o que ainda pode estar gravado): a escolha só vale com valor atual, mas a leitura, os filtros e as cores seguem conhecendo os dois. `Solicitante` e `Contato` são 2 e 3 colunas no `Card` (`solicitante_id/nome`, `contato_id/nome/setor`): id **e nome** ficam no card porque o Portal é externo e o card tem de continuar legível se ele mudar. A regra de "quando exigir" mora em `projects/campos_novos.py` (card novo exige sempre; existente só em etapa de trabalho; projeto `is_system` é isento) e é chamada pelo `CardSerializer`.
+
+### O log de mudanças do card é imutável *no banco* *(dez/2026, não lançado)*
+
+`CardMudanca` (tabela `projects_cardmudanca`) recebe uma linha por campo alterado. Decisões, e o porquê:
+
+- **Sem `ForeignKey` para card nem usuário.** Guarda `card_pk`/`card_nome` e `usuario_pk`/`usuario_nome`. Com FK, apagar o card apagaria o log (CASCADE) e apagar o usuário o alteraria (SET_NULL é um UPDATE), e as duas coisas contradizem "não pode ser apagado".
+- **Imutável em três camadas**: a instância e o queryset levantam `LogImutavelError`; o `/admin` não tem permissão de escrita; e um **gatilho do Postgres** (`projects_cardmudanca_imutavel`, migração 0071) barra `UPDATE` e `DELETE` mesmo em SQL cru. `TRUNCATE` não é barrado, de propósito: é o que o teardown dos testes usa.
+- **Captura dentro do `Card.save()`, que passou a ser atômico** (`transaction.atomic`). O `pre_save` tira a foto do estado anterior e o `post_save` grava as linhas; se a linha falhar, o card não é gravado — requisito do PRD ("mudança e linha de log gravadas juntas"). O receiver não tem `try/except` de propósito.
+- **O que não passa pelo `save()` não gera linha.** `queryset.update()` não dispara signal. Foram cobertos `kanban_move_cards` e a desatribuição por conta desativada (`registrar_em_massa`); **não** foram: o fluxo de feedback, `consolidar_projetos_sprint_atual`, `sprint_merge_recover` e a mudança de setor em massa.
+- **Cada coluna do `Card` está decidida** em `log_mudancas.CAMPOS` (auditado) ou `IGNORADOS` (com o motivo). Um teste de introspecção falha quando alguém acrescenta um campo ao modelo sem decidir.
+- **Histórico**: a migração 0072 importou o `CardLog` antigo como "Histórico importado" (repetível: `origem_cardlog` é único). A Timeline **continua lendo o `CardLog`**, que continua sendo escrito.
+
 ## 5. API
 
-Cerca de 29 permissões no catálogo, e o piso de leitura é `view_content`. As rotas seguem o padrão DRF (ViewSet + `@action`), com as classes de permissão declaradas por viewset.
+32 permissões no catálogo (30 até a v2.10.1, mais `edit_prazo_solicitante` e `view_card_log`, ainda não lançadas), e o piso de leitura é `view_content`. As rotas seguem o padrão DRF (ViewSet + `@action`), com as classes de permissão declaradas por viewset.
 
 **Uma armadilha do DRF que o código tropeça em cinco lugares:** `permission_classes` numa `@action` **substitui** a lista da classe, não soma. Cinco endpoints declaram apenas `view_metrics` e, com isso, deixam de aplicar o piso de leitura — `view_metrics` sozinha basta para eles. Está listado nas dívidas.
 
 ### Dois endpoints com o mesmo nome e formatos diferentes
 
 `/cards/priorities_view/` devolve **um array cru**. `/weekly-priorities/priorities_view/` devolve **um objeto** com a semana e os dados dentro. Trocar um pelo outro quebra a tela **sem erro de tipo**, porque o cliente tipa a resposta como `any`. É uma armadilha real, e está registrada.
+
+### Card único entre sprints *(dez/2026, não lançado)*
+
+`Card.sprint` é a resposta para "em que sprint está este card": **nenhuma leitura chega à sprint pelo projeto**, porque os cadastros de projeto (hoje um por sprint) serão unidos. `tests_sprint_do_card` varre o código e falha se uma leitura voltar pelo caminho antigo. `Card.save()` e `Project.save()` mantêm a coluna; quem usar `queryset.update()` em projeto ou sprint precisa gravá-la junto.
+
+`CardSprintHistorico` guarda uma linha por card e por sprint fechada (estado, responsável, datas e projeto). A virada grava as linhas **antes** de mover (ligação `virada`). Os cards que seguiram são entregues às telas e relatórios como instâncias **só de leitura** montadas a partir dessas linhas (`apps/projects/historico_sprint.py`): `save()` nelas levanta erro, porque gravaria o card de volta na sprint velha.
+
+A lista `GET /api/cards/?projeto=<id>` só inclui esses retratos com `incluir_passagens=1`: quem lista cards para trabalhar neles não pode receber um retrato como se fosse o card. Eles vêm com `seguiu_para` e `projeto_atual`.
+
+### Rotas novas *(dez/2026, não lançadas)*
+
+- `GET /api/portal/solicitantes/` e `GET /api/portal/contatos/?q=&limite=&deslocamento=` — as listas do Portal para os campos Solicitante e Contato (ver §8). Contato é paginado por `deslocamento` (20 por vez), e a busca é feita localmente, sem acento e por todas as palavras digitadas.
+- `GET /api/cards/<id>/log-mudancas/` — o log do card, paginado, só leitura, exige `view_card_log`. Como `permission_classes` numa `@action` **substitui** a lista, ela repete `IsAuthenticated` e `PodeVerConteudo`; `get_object()` aplica o recorte de setor.
+- `POST /api/projects/<id>/kanban-config/remove/` (com `move_to_key`) e `.../move-cards/` passaram a exigir `motivo_inviabilizacao` quando o destino é Inviabilizado.
+- `GET /api/cards/<id>/historico-sprints/` — as sprints por onde o card passou e como terminou em cada uma; o recorte de setor é o do card.
+- `GET /api/projects/donos/` e `PATCH /api/projects/<id>/definir-donos/` (exige `manage_donos_projeto`).
+- `GET /api/users/` passou a informar `executa_o_trabalho` (participa e não supervisiona as prioridades).
+- `PATCH /api/cards/<id>/` aceita `motivo_inviabilizacao` (só escrita; não é coluna do card) e o exige ao mudar o status para Inviabilizado.
+- `GET /api/projects/?resumo=true&sprint=<id>` passou a aceitar `page_size=200` pelo cliente: o modal "Criar card" busca só as sprints e, depois, só os projetos da sprint escolhida (antes baixava os 195 projetos, ~10 idas ao servidor).
 
 ### Cache HTTP no pacote da sprint
 
@@ -190,6 +224,10 @@ Coberto por `apps/projects/tests_criar_card_rapido.py` (quatro testes, quebrados
 **Religa sozinho** quando o portal volta, sem ninguém reiniciar nada — há teste cobrindo exatamente isso.
 
 **O limite de login do Portal v6 é outra família de falha (v2.10.1).** Desde 19/11/2026 o portal responde 429 a mais de 10 logins por minuto do mesmo e-mail. O BWA Tech entra com uma conta de serviço, e o 429 não é queda (não alimenta o disjuntor) nem senha errada: é esperar. Antes, cada pedido da tela de Suporte tentava logar de novo depois do 429 e cada tentativa contava para o limite, então o bloqueio se realimentava. Agora o 429 abre uma espera (o `Retry-After`, ou 60 s, no máximo 5 min) em que `login_on_portal_cached()` recusa sem ir à rede, e o proxy responde 503 com motivo `portal_login_limitado`. O JWT, que vale 1 dia no portal, fica em cache até 5 min antes do `exp` (teto de 1 h), em vez de 4 min fixos. A espera e o cache são **por processo**, como o disjuntor — com um único daphne em produção, é uma só. Guardado por `test_429_suspende_o_login_sem_ir_a_rede`, que conta as idas à rede.
+
+### As listas do Portal para o formulário do card *(dez/2026, não lançado)*
+
+Solicitante (31 setores, ~3 s) e Contato (632 colaboradores em 4 páginas de 200, ~8 s, medidos em 10/12/2026) vêm do mesmo Portal, e o formulário não pode esperar 8 s nem ficar sem lista quando o Portal cai. A consulta passa por **três camadas**, em `formularios/portal_catalogo.py`: memória por 1 hora → cópia no banco (`PortalSnapshot`) se tiver menos de 90 min → o Portal → e, se o Portal falhar, a **cópia velha**, com o aviso `desatualizado` e a data. Sem nenhuma cópia (instalação nova), o formulário recebe 503. Uma tarefa horária (`formularios.atualizar_catalogo_portal`) mantém a cópia recente, então ninguém espera o Portal na tela. Do colaborador só se guarda `id`, nome e setor — **sem CPF, nascimento ou e-mail** (há um teste para isso). O login usa o mesmo token em cache do Suporte e respeita o disjuntor.
 
 ## 9. Frontend: as decisões que se repetem
 
@@ -400,9 +438,9 @@ de verdade.
 - **Backend**: 33 arquivos, ~13.400 linhas. Cobre bem permissões, escopo por setor, replicação de sprint, feedbacks, o disjuntor do portal e os períodos de relatório.
 - **Banco de teste isolado por execução**, senão execuções paralelas se derrubam.
 - **`TransactionTestCase` limpa o seed** das migrações com `TRUNCATE`; com `--keepdb`, o banco fica queimado e o erro aparece numa suíte diferente da que o causou.
-- **Frontend: nenhum teste, e nenhuma infraestrutura** — sem vitest, sem testing-library, sem script. Toda verificação de interface é manual.
+- **Frontend: só lógica pura é testada** (`vitest`, 70 testes em `src/lib/`, `npm test`). Nenhum componente ou tela tem teste: toda verificação de interface é manual.
 
-Um padrão de teste que vale citar, porque é o que pega a próxima regressão em vez da anterior: o teste de replicação de sprint **compara o modelo inteiro, por introspecção, contra o que a função copia**, e falha quando alguém acrescenta um campo ao card sem decidir se ele atravessa a virada. Foi exatamente assim que os links se perderam.
+Um padrão de teste que vale citar, porque é o que pega a próxima regressão em vez da anterior: o teste da virada de sprint **compara o modelo inteiro e todas as relações do card, por introspecção, antes e depois**, e falha se a virada mudar qualquer coisa além do projeto e da sprint. Foi a lição da época em que a virada copiava o card e os links se perderam.
 
 ### O frontend passou a ter teste
 
@@ -427,7 +465,7 @@ runner como se o frontend estivesse testado.
 | A regra de prazo mora num módulo só, espelhado no frontend | A comparação estava escrita em onze lugares; consertar um faria as telas discordarem entre si, que é pior que o erro |
 | Disjuntor no portal | Uma tela externa não pode derrubar o produto |
 | Mídia por view própria | Cache, 304, e 404 em vez de 403 |
-| Anexo replicado aponta para o mesmo arquivo | Duplicar bytes a cada virada de sprint encheria o volume à toa |
+| A virada move o card em vez de copiar | Um número por trabalho; nada para copiar, então nada para esquecer |
 | Animações em CSS puro, num arquivo só | Um lugar para mudar, e as armadilhas documentadas junto |
 | Escala pela raiz em rem, px convertido no build, nunca `zoom` | Encolhe a tela inteira sem desalinhar arrastar, popover e gráfico |
 
@@ -443,6 +481,9 @@ runner como se o frontend estivesse testado.
 8. **Frontend quase sem teste.** Ganhou `vitest` e cobertura de lógica pura (`lib/businessHours`, `lib/feriados`, `lib/pontualidade`, `lib/configuracoesAbas`), depois de duas definições de SLA divergirem sem ninguém notar. **Componente e interface seguem sem cobertura** — nenhuma tela é testada, inclusive as adicionadas na v2.8.0.
 9. **Trocar a senha não revoga tokens.**
 10. **Celery sem alerta.** O teste de saúde dos containers do worker e do beat foi corrigido na v2.8.0 (antes herdavam um teste que só valia para o backend web e ficavam vermelhos para sempre), mas ninguém é avisado quando ficam vermelhos de verdade — é preciso olhar.
+
+11. **Mais de uma peça do mesmo fluxo em mudança.** O log de mudanças (dez/2026) ainda não cobre as escritas em massa listadas em §4, e a **Timeline do card ainda lê a tabela antiga** (`CardLog`): enquanto isso, o mesmo fato é escrito em dois lugares.
+12. **`kombu` não está fixado em `requirements.txt`.** Só `celery==5.3.4` e `redis==5.0.1` estão. Uma instalação limpa traz o `kombu` mais novo (5.7), que exige `redis-py` ≥ 6.1, e o worker **não sobe** (`VersionMismatch: Redis transport requires redis-py versions 6.1.0 or later`). Contornado no ambiente local com `kombu==5.3.7`; a imagem de produção, construída antes, não foi afetada, mas uma reconstrução do zero pode ser.
 
 **Quitadas na v2.8.0:** `db` e `redis` sem política de reinício (causa da queda
 de 19/10/2026) e as duas noções de "tempo útil" no mesmo produto.

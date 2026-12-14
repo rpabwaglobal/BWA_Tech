@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -9,7 +10,12 @@ import {
 } from '@/components/ui/dialog';
 
 /** As três coisas que uma etapa de trabalho exige antes de receber um card. */
-export type CampoObrigatorio = 'responsavel' | 'data_inicio' | 'data_fim';
+export type CampoObrigatorio =
+  | 'responsavel' | 'data_inicio' | 'data_fim'
+  // RF1: campos novos, exigidos de cards que não são de projeto de sistema.
+  | 'prioridade' | 'area' | 'tipo' | 'solicitante' | 'contato'
+  // Suporte: um chamado só é concluído com a descrição da resolução preenchida.
+  | 'resolucao';
 
 /**
  * OS RÓTULOS SÃO OS DO FORMULÁRIO, letra por letra.
@@ -29,9 +35,15 @@ const CAMPOS: Record<CampoObrigatorio, { rotulo: string; ajuda: string }> = {
     ajuda: 'preenchida sozinha ao entrar em desenvolvimento',
   },
   data_fim: {
-    rotulo: 'Data e Hora de Entrega',
+    rotulo: 'Prazo de Entrega',
     ajuda: 'o prazo combinado para a entrega',
   },
+  prioridade: { rotulo: 'Prioridade', ajuda: 'escolha uma das opções atuais' },
+  area: { rotulo: 'Área', ajuda: 'escolha uma das opções atuais' },
+  tipo: { rotulo: 'Tipo', ajuda: 'escolha uma das opções atuais' },
+  solicitante: { rotulo: 'Solicitante', ajuda: 'quem pediu o trabalho' },
+  contato: { rotulo: 'Contato', ajuda: 'com quem o time fala sobre o card' },
+  resolucao: { rotulo: 'Descrição da resolução', ajuda: 'o que foi feito para resolver o chamado' },
 };
 
 /**
@@ -49,32 +61,49 @@ const CAMPOS: Record<CampoObrigatorio, { rotulo: string; ajuda: string }> = {
  *    frase. O que a pessoa precisa levar daqui é UM campo, e ele tem de sair da
  *    tela com destaque — não diluído num parágrafo que também explica a regra.
  *
- * O DESTAQUE REPETE O DO FORMULÁRIO. O asterisco âmbar é o mesmo `RequiredMark`
- * que marca o campo lá dentro, e a borda âmbar é a mesma família do anel que
- * pisca no campo vazio. Quando o formulário abrir, a pessoa reconhece a marca em
- * vez de reprocurar.
+ * QUEM DESTACA O CAMPO VAZIO É O FORMULÁRIO. Esta janela só diz o que falta, em
+ * cores neutras (roxo da marca); o anel vermelho piscando e o asterisco dourado
+ * ficam para o formulário, que é onde a pessoa vai preencher.
  */
 export function ModalDadosObrigatorios({
   aberto,
   etapa,
   campos,
   onPreencher,
+  onCancelar,
+  nota,
 }: {
   aberto: boolean;
+  /** Troca a frase explicativa de baixo, quando "o formulário destaca o campo" não vale
+   *  (o chamado do Suporte abre num diálogo próprio, sem esse destaque). */
+  nota?: string;
   /** O nome da etapa de destino, como aparece na coluna. */
   etapa: string;
   campos: CampoObrigatorio[];
-  /** Fecha o aviso E abre o formulário. É o único caminho de saída — inclusive
-   *  o X e o Esc passam por aqui, porque o movimento do card já está pendente:
-   *  sair sem preencher deixaria a pessoa sem nada na tela e sem entender por
-   *  que o card voltou para a coluna de origem. */
+  /** O botão "Preencher agora": fecha o aviso E abre o formulário do card. */
   onPreencher: () => void;
+  /** X, Esc e clique fora: só fecha o aviso e DESISTE do movimento. O card nunca saiu
+   *  da coluna de origem (o aviso abre antes de qualquer alteração), então cancelar
+   *  é apenas esquecer o movimento pendente. Antes, estes três caminhos abriam o
+   *  formulário como o botão, e a pessoa não tinha como simplesmente desistir. */
+  onCancelar: () => void;
 }) {
-  const umCampoSo = campos.length === 1;
+  // O CONTEÚDO DURANTE A ANIMAÇÃO DE SAÍDA. Ao fechar, quem chama apaga a etapa e a
+  // lista de campos na mesma hora, mas o diálogo ainda leva alguns instantes para
+  // sumir. Redesenhar nesse intervalo com a lista vazia mostrava, por um instante,
+  // uma janela com o título genérico "Faltam dados..." e nenhum campo. Por isso a
+  // janela guarda o último conteúdo REAL e o mantém até desaparecer.
+  const [exibido, setExibido] = useState({ etapa, campos });
+  if (aberto && (exibido.etapa !== etapa || exibido.campos !== campos)) {
+    setExibido({ etapa, campos });
+  }
+  const etapaExibida = aberto ? etapa : exibido.etapa;
+  const camposExibidos = aberto ? campos : exibido.campos;
+  const umCampoSo = camposExibidos.length === 1;
 
   return (
-    <Dialog open={aberto} onOpenChange={(v) => { if (!v) onPreencher(); }}>
-      <DialogContent className="max-w-[520px]" onClose={onPreencher}>
+    <Dialog open={aberto} onOpenChange={(v) => { if (!v) onCancelar(); }}>
+      <DialogContent className="max-w-[520px]" onClose={onCancelar}>
         <DialogHeader>
           <DialogTitle>
             {umCampoSo ? 'Falta um dado para mover o card' : 'Faltam dados para mover o card'}
@@ -82,20 +111,24 @@ export function ModalDadosObrigatorios({
           <DialogDescription>
             {/* O NOME DA ETAPA ENTRA NA FRASE. "Esta etapa exige" obriga a pessoa
                 a lembrar para onde arrastou; dizer o nome fecha a questão. */}
-            A etapa <span className="font-semibold text-[var(--color-foreground)]">{etapa}</span>{' '}
+            A etapa <span className="font-semibold text-[var(--color-foreground)]">{etapaExibida}</span>{' '}
             só recebe cards com {umCampoSo ? 'este campo preenchido' : 'estes campos preenchidos'}:
           </DialogDescription>
         </DialogHeader>
 
         <ul className="mt-[4px] flex flex-col gap-[8px]">
-          {campos.map((chave) => (
+          {camposExibidos.map((chave) => (
             <li
               key={chave}
-              className="flex items-start gap-[10px] rounded-[8px] border border-[#C79200]/45 bg-[#C79200]/8 px-[14px] py-[11px]"
+              // Neutro com o roxo da marca: fundo do tema e uma barra lateral na cor
+              // primária. A janela só AVISA o que falta; vermelho ou dourado a
+              // fariam parecer um erro, e quem bloqueia de fato é o formulário.
+              // As cores vêm das variáveis do tema, então acompanham claro/escuro.
+              className="flex items-start gap-[10px] rounded-[8px] border border-[var(--color-border)] border-l-[3px] border-l-[var(--color-primary)] bg-[var(--color-muted)]/50 px-[14px] py-[11px]"
             >
               <span
                 aria-hidden
-                className="mt-[1px] text-[1.2em] font-bold leading-none text-[#C79200]"
+                className="mt-[1px] text-[1.2em] font-bold leading-none text-[var(--color-primary)]"
               >
                 *
               </span>
@@ -114,8 +147,12 @@ export function ModalDadosObrigatorios({
         <p className="mt-[10px] text-sm text-[var(--color-muted-foreground)]">
           {/* Diz o que vai acontecer, e não o que o botão é. A pessoa precisa
               saber que o card NÃO ficou parado no meio do caminho. */}
-          O card continua em sua etapa atual até você preencher e salvar. No
-          formulário, {umCampoSo ? 'o campo aparece destacado' : 'os campos aparecem destacados'}.
+          {nota ?? (
+            <>
+              O card continua em sua etapa atual até você preencher e salvar. No
+              formulário, {umCampoSo ? 'o campo aparece destacado' : 'os campos aparecem destacados'}.
+            </>
+          )}
         </p>
 
         <DialogFooter>

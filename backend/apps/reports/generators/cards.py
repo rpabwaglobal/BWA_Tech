@@ -22,6 +22,7 @@ from django.utils import timezone
 from apps.projects.models import Card, Project, Sprint
 
 from apps.projects.dev_time_format import format_minutos_uteis, format_segundos_corridos
+from apps.projects.historico_sprint import cards_que_seguiram
 
 from .base import BaseReport, FilterDisplay, TableColumn
 from ..periodo import fim_do_periodo, inicio_do_periodo
@@ -37,7 +38,7 @@ class Report(BaseReport):
     def fetch_data(self) -> list[Card]:
         self.set_progress(5, 'Filtrando cards...')
         qs = (
-            self.cards_visiveis().select_related('projeto', 'projeto__sprint', 'responsavel')
+            self.cards_visiveis().select_related('projeto', 'sprint', 'responsavel')
             .filter(projeto__arquivado=False, projeto__is_system=False)
             .order_by('-finalizado_em', '-created_at')
         )
@@ -52,8 +53,9 @@ class Report(BaseReport):
                 except (TypeError, ValueError):
                     sprint_ids = []
         if sprint_ids:
-            qs = qs.filter(projeto__sprint_id__in=sprint_ids)
+            qs = qs.filter(sprint_id__in=sprint_ids)
         project_id = self.filters.get('project_id')
+        nome_do_projeto = None
         if project_id:
             # O MESMO PROJETO EXISTE UMA VEZ POR SPRINT.
             #
@@ -109,9 +111,30 @@ class Report(BaseReport):
 
         # Paginação com progresso: barra evolui de 10→65% conforme as páginas
         # vão sendo carregadas. Mensagem "Exportando cards 245/1340".
-        return self.paginate_with_progress(
+        cards = self.paginate_with_progress(
             qs, label='Carregando cards', progress_start=10, progress_end=65, chunk_size=100,
         )
+        if not sprint_ids:
+            return cards
+
+        # Filtrando por sprint, entram os que passaram por ela e seguiram. Os
+        # filtros são os mesmos, aplicados ao estado em que o card saiu.
+        def passa(c):
+            if c.projeto.arquivado or c.projeto.is_system:
+                return False
+            if project_id and c.projeto.nome != (nome_do_projeto or ''):
+                return False
+            for campo, valor in (('status', st), ('area', area), ('tipo', tipo),
+                                 ('prioridade', prioridade), ('responsavel_id', responsavel_id)):
+                if valor and str(getattr(c, campo)) != str(valor):
+                    return False
+            quando = getattr(c, date_field)
+            if period_start and not (quando and quando >= period_start):
+                return False
+            return not (period_end and not (quando and quando < period_end))
+
+        return [*cards, *filter(passa, cards_que_seguiram(
+            self.cards_visiveis().select_related('responsavel'), sprint_id__in=sprint_ids))]
 
     def filters_display(self, data: Any) -> list[FilterDisplay]:
         out: list[FilterDisplay] = []
@@ -178,8 +201,8 @@ class Report(BaseReport):
             rows.append({
                 'nome': c.nome,
                 'projeto': c.projeto.nome if c.projeto_id else '',
-                'sprint': (c.projeto.sprint.nome
-                           if c.projeto_id and c.projeto.sprint_id else ''),
+                'sprint': (c.sprint.nome
+                           if c.projeto_id and c.sprint_id else ''),
                 'status': c.get_status_display(),
                 'area': c.get_area_display(),
                 'tipo': c.get_tipo_display(),

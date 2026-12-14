@@ -6,9 +6,11 @@ from collections import defaultdict
 from django.db import models, transaction
 from django.utils import timezone
 
-from .models import (Sprint, Project, ProjectCompartilhamento, Card, CardAnexo, CardStatus,
+from .historico_sprint import fotografar
+from .models import (Sprint, Project, ProjectCompartilhamento, Card, CardStatus,
                      ProjectStatus, KanbanStage, ProjectKanbanStageConfig, CardLog,
-                     CardLogEventType, CardScore, ScoreHistory, CARD_STATUS_FECHADOS)
+                     CardLogEventType, CARD_STATUS_FECHADOS,
+                     CardSprintHistorico)
 
 
 def _norm_nome_projeto(nome: str) -> str:
@@ -25,121 +27,22 @@ def data_inicio_para_status(status: str, data_inicio):
     return data_inicio
 
 
-def _copiar_logs_card(origem: Card, destino: Card) -> None:
-    """Replica o histórico da timeline do card de origem para o card na nova sprint."""
-    for log in origem.logs.all().order_by('data', 'id'):
-        novo_log = CardLog.objects.create(
-            card=destino,
-            tipo_evento=log.tipo_evento,
-            descricao=log.descricao,
-            usuario=log.usuario,
-        )
-        CardLog.objects.filter(pk=novo_log.pk).update(data=log.data)
+def _mover_card_para_sprint(card: Card, novo_projeto: Project, sprint_origem: Sprint, sprint_destino: Sprint, usuario_fechamento=None) -> Card:
+    """Leva o card pendente para a sprint destino (RF9): é o MESMO card.
 
-
-def _copiar_anexos_card(origem: Card, destino: Card) -> None:
-    """Leva os anexos do card para a cópia na sprint nova.
-
-    APONTA PARA O MESMO ARQUIVO, e não copia bytes. Um anexo de dezenas de
-    megabytes duplicado a cada virada de sprint encheria o volume por um ganho
-    nenhum: o conteúdo é idêntico. Só a LINHA é nova.
-
-    Isso é seguro porque nada apaga o arquivo do disco quando a linha morre —
-    não há signal de limpeza no `CardAnexo`. Se um dia houver, ele terá de
-    conferir se outro anexo referencia o mesmo caminho antes de apagar, senão o
-    card da sprint nova fica com um anexo quebrado.
-
-    O card de origem CONTINUA com os anexos dele: a sprint encerrada é
-    histórico, e um histórico com o anexo faltando mente sobre o que aconteceu.
+    Número, linha do tempo, anexos, links, pontuação e pedidos vão junto sem
+    ninguém precisar copiar. O que a sprint encerrada guarda é a foto tirada
+    antes (`fotografar`).
     """
-    for anexo in origem.anexos.all().order_by('criado_em', 'id'):
-        CardAnexo.objects.create(
-            card=destino,
-            arquivo=anexo.arquivo.name,
-            nome_original=anexo.nome_original,
-            tamanho=anexo.tamanho,
-            enviado_por=anexo.enviado_por,
-        )
-
-
-def _mover_score_do_card(origem: Card, destino: Card) -> None:
-    """Leva o score para a cópia na sprint nova — MOVE, não copia.
-
-    O score é um julgamento sobre O TRABALHO, não sobre a linha de banco em que
-    ele estava naquela semana. Como `CardScore.card` é OneToOne, ficar no card
-    antigo significava a tela de Score exibir o status CONGELADO no instante do
-    fechamento da sprint: quatro scores apareciam como "Em Desenvolvimento",
-    "Em Homologação" e "A Desenvolver" para trabalho que já havia sido entregue
-    na sprint seguinte — e o card entregue, esse sim, não tinha score nenhum.
-
-    POR QUE MOVER E NÃO COPIAR: duplicar faria a mesma pontuação aparecer duas
-    vezes na tela e contar duas vezes em qualquer soma. O score acompanha o
-    trabalho vivo; a sprint encerrada guarda o card, não o julgamento.
-
-    O histórico vai junto pelo mesmo motivo — a coluna "Histórico do Score" sai
-    de `card.score_historico`, e deixá-lo atrás esvaziaria a coluna no card que
-    passou a carregar o score.
-
-    `update()` em vez de `save()`: são no máximo uma linha de score e poucas de
-    histórico, e o `updated_at` do score NÃO deve subir — mover o ponteiro não
-    é alguém reavaliando o card.
-    """
-    CardScore.objects.filter(card=origem).update(card=destino)
-    ScoreHistory.objects.filter(card=origem).update(card=destino)
-
-
-def _replicar_card_para_sprint(card: Card, novo_projeto: Project, sprint_origem: Sprint, sprint_destino: Sprint, usuario_fechamento=None) -> Card:
-    """
-    Cria o card na sprint destino preservando criação, início de desenvolvimento e timeline.
-    """
-    novo = Card(
-        nome=card.nome,
-        descricao=card.descricao or '',
-        script_url=card.script_url,
-        projeto=novo_projeto,
-        area=card.area,
-        tipo=card.tipo,
-        responsavel=card.responsavel,
-        criado_por=card.criado_por,
-        status=card.status,
-        prioridade=card.prioridade,
-        data_inicio=data_inicio_para_status(card.status, card.data_inicio),
-        data_fim=card.data_fim,
-        complexidade_selected_items=card.complexidade_selected_items or [],
-        complexidade_selected_development=card.complexidade_selected_development or '',
-        complexidade_custom_items=card.complexidade_custom_items or [],
-        card_comment=card.card_comment or '',
-        # LINKS ACOMPANHAM O CARD. Sem isto eles somem na virada da sprint: o
-        # card continua o mesmo trabalho na sprint seguinte, mas a planilha, o
-        # PRD e o painel que alguém anexou ficam para trás, no card da sprint
-        # encerrada — e ninguém procura lá. Dezessete cards tinham links quando
-        # este conserto foi escrito.
-        links=card.links or [],
-        # SEM ISTO O CHECKBOX SE PERDE NA VIRADA DA SPRINT, EM SILÊNCIO.
-        # Um card marcado para gerar formulário que ainda não foi finalizado é
-        # replicado para a sprint seguinte; a cópia nascia com o padrão False, e
-        # quando ela finalmente fosse para "Finalizado" o signal não dispararia.
-        # Ninguém perceberia: não há erro, não há log — só um feedback que nunca
-        # é colhido, justamente nos cards de vida mais longa.
-        gerar_formulario_feedback=card.gerar_formulario_feedback,
-    )
-    novo._from_sprint_replication = True
-    novo.save()
-
-    Card.objects.filter(pk=novo.pk).update(created_at=card.created_at)
-    novo.refresh_from_db()
-
-    # DEPOIS DO SAVE, porque dependem da chave: um M2M não existe antes de a
-    # linha existir, e o anexo aponta para o card por FK.
-    if card.setores_compartilhados.exists():
-        novo.setores_compartilhados.set(card.setores_compartilhados.all())
-
-    _copiar_anexos_card(card, novo)
-    _copiar_logs_card(card, novo)
-    _mover_score_do_card(card, novo)
+    card.projeto = novo_projeto
+    # Trocar de projeto aqui é a virada, não uma edição de alguém: sem a marca, o
+    # signal escreveria uma linha de "card alterado" na timeline.
+    card._from_sprint_replication = True
+    card.save()
+    card._from_sprint_replication = False
 
     CardLog.objects.create(
-        card=novo,
+        card=card,
         tipo_evento=CardLogEventType.TRANSFERIDO_SPRINT,
         descricao=(
             f'Card transferido da sprint "{sprint_origem.nome}" para a sprint '
@@ -147,8 +50,7 @@ def _replicar_card_para_sprint(card: Card, novo_projeto: Project, sprint_origem:
         ),
         usuario=usuario_fechamento,
     )
-
-    return novo
+    return card
 
 
 def merge_project_kanban_into(canonical: Project, other: Project) -> None:
@@ -418,8 +320,9 @@ def get_proxima_sprint(sprint):
 
 def finalizar_sprint_replicacao(sprint, criado_por_user=None):
     """
-    Executa a lógica de finalização: replica projetos com cards não entregues
-    para a próxima sprint e marca a sprint como finalizada.
+    Executa a lógica de finalização: registra como cada card estava, leva os
+    projetos pendentes para a próxima sprint, MOVE para lá os cards não
+    entregues e marca a sprint como finalizada.
 
     Retorno:
     - dict com 'proxima_sprint_id', 'proxima_sprint_nome', 'projetos_criados', 'cards_copiados'
@@ -452,11 +355,18 @@ def finalizar_sprint_replicacao(sprint, criado_por_user=None):
             for p in Project.objects.filter(sprint=proxima).select_related("sprint")
         }
 
+        # ANTES de mover: a foto é o que a sprint fechada vai mostrar.
+        fotografar(
+            Card.objects.filter(sprint=sprint)
+            .select_related('projeto', 'responsavel'),
+            sprint,
+        )
+
         for project in sprint.projects.all():
             cards_pendentes = project.cards.exclude(status__in=nao_entregues)
             project_nao_concluido = project.status not in projetos_concluidos
 
-            # Copia o projeto quando:
+            # O projeto segue para a sprint seguinte quando:
             # 1) há cards não concluídos, ou
             # 2) o próprio projeto ainda não está concluído.
             # Em ambos os casos, mantém o projeto original na sprint passada.
@@ -475,6 +385,9 @@ def finalizar_sprint_replicacao(sprint, criado_por_user=None):
                     gerente_atribuido=project.gerente_atribuido,
                     desenvolvedor=project.desenvolvedor,
                     status=ProjectStatus.CRIADO,
+                    # Donos acompanham o projeto de uma sprint para a outra (RF13).
+                    dono=project.dono,
+                    segundo_dono=project.segundo_dono,
                     # `is_system` ACOMPANHA. Sem isto o projeto sistemico
                     # (Sugestoes, Suporte, Descartados) renascia como projeto de
                     # trabalho comum a cada virada, e toda regra que depende da
@@ -521,7 +434,7 @@ def finalizar_sprint_replicacao(sprint, criado_por_user=None):
             merge_project_kanban_into(novo_projeto, project)
 
             for card in cards_pendentes:
-                _replicar_card_para_sprint(
+                _mover_card_para_sprint(
                     card,
                     novo_projeto,
                     sprint,
@@ -590,6 +503,8 @@ def reancorar_card_na_sprint(card, sprint_destino):
             desenvolvedor=projeto_atual.desenvolvedor,
             status=ProjectStatus.CRIADO,
             setor=sprint_destino.setor,
+            dono=projeto_atual.dono,
+            segundo_dono=projeto_atual.segundo_dono,
             # Mesmo motivo do outro caminho de replicacao: a flag acompanha, ou
             # o projeto sistemico volta a contar como trabalho na sprint nova.
             is_system=projeto_atual.is_system,
@@ -603,6 +518,16 @@ def reancorar_card_na_sprint(card, sprint_destino):
                 compartilhado_por=c.compartilhado_por)
             for c in projeto_atual.compartilhamentos.all()
         ])
+
+    # A sprint fechada de onde ele sai continua mostrando o card: se ainda não há
+    # registro (sprint fechada sem virada), tira agora, do que está no banco.
+    if projeto_atual and projeto_atual.sprint and projeto_atual.sprint.finalizada:
+        if not CardSprintHistorico.objects.filter(
+                card_id=card.pk, sprint_id=projeto_atual.sprint_id).exists():
+            fotografar(
+                Card.objects.filter(pk=card.pk).select_related('projeto', 'responsavel'),
+                projeto_atual.sprint,
+            )
 
     card.projeto = destino
     return destino, criou
@@ -675,7 +600,7 @@ def desatribuir_cards_de_usuario_desativado(user, operador=None) -> int:
         cards = list(
             Card.objects.filter(responsavel=user)
             .exclude(status__in=CARD_STATUS_FECHADOS)
-            .select_related('projeto__sprint')
+            .select_related('sprint')
             .select_for_update(of=('self',))
         )
         if not cards:
@@ -705,6 +630,14 @@ def desatribuir_cards_de_usuario_desativado(user, operador=None) -> int:
         Card.objects.filter(
             pk__in=[c.pk for c in cards], responsavel=user,
         ).update(responsavel=None)
+
+        # Também não passa pelo signal: a linha do log de mudanças (RF3) é escrita
+        # à mão, com o nome de quem era o responsável.
+        from . import log_mudancas
+        log_mudancas.registrar_em_massa(
+            cards, 'responsavel', {c.pk: nome_anterior for c in cards}, '',
+            usuario=operador, motivo='Conta desativada: cards desatribuídos',
+        )
 
         CardLog.objects.bulk_create([
             CardLog(

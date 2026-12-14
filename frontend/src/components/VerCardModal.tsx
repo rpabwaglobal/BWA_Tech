@@ -10,7 +10,9 @@ import {
 import { DateTimePicker } from '@/components/ui/datetime-picker';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
+import { DescricaoDoCard } from '@/components/DescricaoDoCard';
+import { HistoricoSprints } from '@/components/HistoricoSprints';
+import { SituacaoDoPrazo } from '@/components/SituacaoDoPrazo';
 import { getRoleColor, getRoleLabel } from '@/components/ui/user-select';
 import {
   type Card as CardType, CARD_AREAS, CARD_TYPES, CARD_PRIORITIES, CARD_STATUSES,
@@ -77,7 +79,9 @@ export function VerCardModal({
       <DialogHeader>
         <DialogTitle>Ver Card</DialogTitle>
         <DialogDescription>
-          Visualize as informações do card (somente visualização)
+          {card?.seguiu_para
+            ? `Como o card estava ao sair desta sprint. Ele seguiu para ${card.seguiu_para}.`
+            : 'Visualize as informações do card (somente visualização)'}
         </DialogDescription>
       </DialogHeader>
 
@@ -99,17 +103,13 @@ export function VerCardModal({
             />
           </div>
 
-          <div className="space-y-[8px]">
-            <Label htmlFor="card-descricao">Descrição / Instruções</Label>
-            <Textarea
-              id="card-descricao"
-              placeholder="Descreva o card, instruções detalhadas, requisitos, etc..."
-              value={dados.descricao}
-              onChange={() => {}}
-              rows={4}
-              disabled={true}
-            />
-          </div>
+          <DescricaoDoCard
+            id="card-descricao"
+            placeholder="Descreva o card, instruções detalhadas, requisitos, etc..."
+            value={dados.descricao}
+            onChange={() => {}}
+            disabled
+          />
 
           <div className="space-y-[8px] rounded-lg border border-[var(--color-border)] p-[12px]">
             <div className="space-y-[6px]">
@@ -254,15 +254,18 @@ export function VerCardModal({
             </div>
 
             <div className="space-y-[8px]">
-              <Label htmlFor="card-data_fim">Data e Hora de Entrega</Label>
+              <Label htmlFor="card-data_fim">Prazo de Entrega</Label>
               <DateTimePicker
                 id="card-data_fim"
                 value={dados.data_fim}
                 onChange={() => {}}
                 disabled={true}
               />
+              <SituacaoDoPrazo card={card} />
             </div>
           </div>
+
+          <HistoricoSprints cardId={card?.id} />
 
           <DialogFooter>
             <Button 
@@ -277,11 +280,12 @@ export function VerCardModal({
                 type="button"
                 onClick={() => {
                   onClose();
+                  // Retrato de sprint passada: o card vive em outro projeto.
                   navigate(ROUTES.projetoCard(
-                    String(card.projeto), String(card.id)));
+                    String(card.projeto_atual ?? card.projeto), String(card.id)));
                 }}
               >
-                Ir para o card no projeto
+                {card.seguiu_para ? 'Ir para o card atual' : 'Ir para o card no projeto'}
               </Button>
             )}
           </DialogFooter>

@@ -1,4 +1,4 @@
-import api, { fetchAllPaginated } from './api';
+import api from './api';
 
 /** Setor como o Geek Day o devolve dentro de um grupo. Já vem com nome e cor
  * para a tela desenhar o chip sem uma segunda ida ao catálogo de setores. */
@@ -78,6 +78,17 @@ function escopo(grupoId?: number | null): string {
   return grupoId == null ? '' : `?grupo=${grupoId}`;
 }
 
+/** Quem pode entrar na roleta, com a marca de quem o gestor deixou dentro. */
+export type GeekDayParticipante = {
+  id: string;
+  username: string;
+  first_name: string | null;
+  last_name: string | null;
+  role: string;
+  profile_picture_url: string | null;
+  participa: boolean;
+};
+
 export const geekdayService = {
   async getUsersStatus(grupoId?: number | null): Promise<GeekDayUserStatus[]> {
     const response = await api.get<GeekDayUserStatus[]>(`/geekday-draws/users_status/${escopo(grupoId)}`);
@@ -126,6 +137,19 @@ export const geekdayService = {
     return response.data;
   },
 
+  /** Lista de quem pode entrar na roleta (só `manage_geekday`). Quem não atende
+   * ao piso automático — visitante, inativo, admin — nem vem: o sorteio o
+   * ignoraria de qualquer jeito. */
+  async getParticipantes(): Promise<GeekDayParticipante[]> {
+    const response = await api.get<GeekDayParticipante[]>('/geekday-draws/participantes/');
+    return response.data;
+  },
+
+  /** Põe alguém dentro ou fora da roleta. Só vale para os sorteios futuros. */
+  async definirParticipacao(usuarioId: string, participa: boolean): Promise<void> {
+    await api.post('/geekday-draws/definir-participacao/', { usuario_id: usuarioId, participa });
+  },
+
   async getHistorico(grupoId?: number | null): Promise<GeekDayDraw[]> {
     const response = await api.get<GeekDayDraw[]>(`/geekday-draws/historico/${escopo(grupoId)}`);
     return response.data;
@@ -133,50 +157,13 @@ export const geekdayService = {
 };
 
 /**
- * Administração dos grupos de Geek Day.
- *
- * Ler exige `view_metrics` (mesma porta da tela); criar, renomear e mexer nos
- * setores exige também `manage_geekday`.
+ * O grupo do Geek Day — só leitura (RF11: a lista é única para a empresa).
+ * Quem decide quem entra na roleta é `geekdayService.definirParticipacao`.
  */
 export const geekdayGrupoService = {
-  /** Grupo do usuário logado — cria o grupo do setor dele se ainda não existir.
-   * É a chamada principal da tela: o nome exibido e o ciclo saem daqui. */
+  /** Grupo do usuário logado — hoje, o grupo único. A tela tira daqui o ciclo. */
   async meu(): Promise<GeekDayGrupo> {
     const response = await api.get<GeekDayGrupo>('/geekday-grupos/meu/');
     return response.data;
-  },
-
-  /** Lista paginada no backend; a tela precisa de todos para montar o seletor. */
-  async listar(): Promise<GeekDayGrupo[]> {
-    return fetchAllPaginated<GeekDayGrupo>('/geekday-grupos/');
-  },
-
-  async criar(nome: string, setores?: number[]): Promise<GeekDayGrupo> {
-    const response = await api.post<GeekDayGrupo>('/geekday-grupos/', { nome, setores: setores ?? [] });
-    return response.data;
-  },
-
-  async renomear(id: number, nome: string): Promise<GeekDayGrupo> {
-    const response = await api.patch<GeekDayGrupo>(`/geekday-grupos/${id}/`, { nome });
-    return response.data;
-  },
-
-  /** Usa a action de um setor só — o PATCH de `setores` SUBSTITUI a lista
-   * inteira e apagaria os demais vínculos sem querer. */
-  async adicionarSetor(id: number, setorId: number): Promise<GeekDayGrupo> {
-    const response = await api.post<GeekDayGrupo>(`/geekday-grupos/${id}/adicionar-setor/`, { setor: setorId });
-    return response.data;
-  },
-
-  /** O setor removido não fica órfão: no próximo acesso ganha um grupo próprio. */
-  async removerSetor(id: number, setorId: number): Promise<GeekDayGrupo> {
-    const response = await api.post<GeekDayGrupo>(`/geekday-grupos/${id}/remover-setor/`, { setor: setorId });
-    return response.data;
-  },
-
-  /** 409 quando o grupo já tem sorteio registrado — a mensagem do backend
-   * explica o porquê e é exibida como está. */
-  async excluir(id: number): Promise<void> {
-    await api.delete(`/geekday-grupos/${id}/`);
   },
 };

@@ -320,3 +320,86 @@ class DesativacaoPelaAPITests(TestCase):
         alheio.refresh_from_db()
         self.assertEqual(alheio.responsavel_id, colega.pk)
         self.assertIn(colega.pk, self._participantes())
+
+
+class CampoExecutaOTrabalhoTests(TestCase):
+    """`executa_o_trabalho` no `/api/users/`: quem EXECUTA, e não só supervisiona.
+
+    A tela de Pessoas abre só com quem executa. Esse corte precisa chegar ao
+    frontend por um campo do usuário, porque `permissions` vem `[]` para quem não
+    gerencia usuários (um desenvolvedor comum não vê o mapa de poderes dos
+    colegas) e comparar nome de cargo no cliente é o que a plataforma abandonou.
+    """
+
+    def setUp(self):
+        cache.delete(CARGO_CHOICES_CACHE_KEY)
+        cache.delete(SETOR_CHOICES_CACHE_KEY)
+        SetorCatalogo.objects.get_or_create(
+            codename='sem_setor', defaults={'nome': 'Sem Setor', 'is_system': True})
+        Cargo.objects.get_or_create(
+            codename='admin', defaults={'nome': 'Administrador', 'is_system': True})
+        # Permissões fixadas aqui, para o cenário não depender do seed das migrations.
+        self._cargo('desenvolvedor', 'Desenvolvedor', ['view_content'])
+        self._cargo('supervisor', 'Supervisor', ['view_content', 'manage_weekly_priorities'])
+        # Cargo com NOME qualquer: o que decide é a permissão, não o nome.
+        self._cargo('coordenacao', 'Coordenação', ['view_content', 'manage_weekly_priorities'])
+        # Cargo chamado "supervisor" no nome, mas SEM supervisionar nada.
+        self._cargo('supervisor_de_campo', 'Supervisor de campo', ['view_content'])
+        self._cargo('visitante', 'Visitante', [])
+
+        self.dev = self._usuario('dev', 'desenvolvedor')
+        self.supervisor = self._usuario('super', 'supervisor')
+        self.coordenacao = self._usuario('coord', 'coordenacao')
+        self.de_campo = self._usuario('campo', 'supervisor_de_campo')
+        self.visitante = self._usuario('visit', 'visitante')
+        self.admin = self._usuario('gestora', 'admin')
+        # Quem consulta é um desenvolvedor comum: sem `manage_users`, então
+        # `permissions` dos colegas vem vazio (a razão de o campo existir).
+        self.token = Token.objects.create(user=self.dev).key
+
+    def _cargo(self, codename, nome, permissoes):
+        cargo, _ = Cargo.objects.get_or_create(codename=codename, defaults={'nome': nome})
+        cargo.permissoes_padrao = permissoes
+        cargo.save(update_fields=['permissoes_padrao'])
+        return cargo
+
+    def _usuario(self, username, role):
+        return User.objects.create_user(username=username, password='SenhaForte!123', role=role)
+
+    def _listagem(self):
+        resp = self.client.get('/api/users/', headers={'authorization': f'Token {self.token}'})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        dados = resp.json()
+        itens = dados['results'] if isinstance(dados, dict) else dados
+        return {item['id']: item for item in itens}
+
+    def test_quem_executa_aparece_e_quem_supervisiona_nao(self):
+        itens = self._listagem()
+        self.assertTrue(itens[self.dev.pk]['executa_o_trabalho'])
+        self.assertFalse(itens[self.supervisor.pk]['executa_o_trabalho'])
+
+    def test_visitante_nao_executa(self):
+        """Sem `view_content` a pessoa nem participa do trabalho: não pode executar."""
+        itens = self._listagem()
+        self.assertFalse(itens[self.visitante.pk]['participa_do_trabalho'])
+        self.assertFalse(itens[self.visitante.pk]['executa_o_trabalho'])
+
+    def test_admin_nao_executa(self):
+        """Admin tem todas as permissões, inclusive a de supervisionar."""
+        itens = self._listagem()
+        if self.admin.pk in itens:
+            self.assertFalse(itens[self.admin.pk]['executa_o_trabalho'])
+
+    def test_decide_a_permissao_e_nao_o_nome_do_cargo(self):
+        """"Coordenação" supervisiona, então não executa; "Supervisor de campo" tem
+        "supervisor" no nome mas não supervisiona nada, então executa."""
+        itens = self._listagem()
+        self.assertFalse(itens[self.coordenacao.pk]['executa_o_trabalho'])
+        self.assertTrue(itens[self.de_campo.pk]['executa_o_trabalho'])
+
+    def test_e_visivel_para_quem_nao_gerencia_usuarios(self):
+        """Por que o campo existe: o consultor é um desenvolvedor comum, para quem
+        `permissions` dos colegas vem vazio, e mesmo assim ele recebe a resposta."""
+        itens = self._listagem()
+        self.assertEqual(itens[self.supervisor.pk]['permissions'], [])
+        self.assertIn('executa_o_trabalho', itens[self.supervisor.pk])

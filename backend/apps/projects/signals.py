@@ -7,6 +7,9 @@ from django.utils import timezone
 
 from .models import (
     Card,
+    CardArea,
+    CardType,
+    Priority,
     Sprint,
     Project,
     CardLog,
@@ -177,7 +180,9 @@ def card_pre_save(sender, instance, **kwargs):
     """Salvar dados anteriores antes de salvar para detectar mudanças"""
     if instance.pk:
         try:
-            old_instance = Card.objects.get(pk=instance.pk)
+            old_instance = Card.objects.select_related('projeto', 'responsavel').get(pk=instance.pk)
+            from .log_mudancas import foto as foto_do_card
+            instance._foto_log = foto_do_card(old_instance)
             instance._previous_status = old_instance.status
             instance._previous_data = {
                 'nome': old_instance.nome,
@@ -197,9 +202,11 @@ def card_pre_save(sender, instance, **kwargs):
         except Card.DoesNotExist:
             instance._previous_status = None
             instance._previous_data = None
+            instance._foto_log = None
     else:
         instance._previous_status = None
         instance._previous_data = None
+        instance._foto_log = None
 
     # Última vez que o card passou a finalizado (não confundir com updated_at).
     if instance.status == CardStatus.FINALIZADO:
@@ -236,6 +243,18 @@ def user_pre_save(sender, instance, **kwargs):
 
 
 @receiver(post_save, sender=Card)
+def card_registra_log_de_mudancas(sender, instance, created, raw=False, update_fields=None, **kwargs):
+    """Log de mudanças do card (RF3). Fora do try/except de propósito: roda dentro
+    do `Card.save()` atômico, então uma falha aqui desfaz a própria mudança —
+    mudança e linha de log são gravadas juntas ou nenhuma é."""
+    if raw:
+        return
+    from .log_mudancas import registrar_mudancas
+    registrar_mudancas(instance, getattr(instance, '_foto_log', None), created,
+                       update_fields=update_fields)
+
+
+@receiver(post_save, sender=Card)
 def card_created_or_updated(sender, instance, created, **kwargs):
     """Notificar quando um card é criado ou atualizado"""
     import logging
@@ -256,41 +275,11 @@ def card_created_or_updated(sender, instance, created, **kwargs):
             return
         
         # Mapeamento de valores para labels
-        prioridade_labels = {
-            'baixa': 'Baixa',
-            'media': 'Média',
-            'alta': 'Alta',
-            'absoluta': 'Absoluta',
-        }
+        prioridade_labels = dict(Priority.choices)
         
-        area_labels = {
-            'rpa': 'RPA',
-            'frontend': 'Frontend',
-            'backend': 'Backend',
-            'script': 'Script',
-            'sistema': 'Sistema',
-            'automacao': 'Automação',
-        }
+        area_labels = dict(CardArea.choices)
         
-        tipo_labels = {
-            'nova_robotizacao': 'Nova Robotização',
-            'nova_automacao': 'Nova Automação',
-            'feature': 'Feature',
-            'bug': 'Bug',
-            'refact_completo': 'Refact Completo',
-            'refact_pontual': 'Refact Pontual',
-            'otimizacao_processo': 'Otimização de Processo',
-            'melhoria_fluxo': 'Melhoria de Fluxo',
-            'novo_script': 'Novo Script',
-            'ferramenta': 'Ferramenta',
-            'qualidade': 'Qualidade',
-            'teste_software': 'Teste de Software',
-            'raspagem_dados': 'Raspagem de Dados',
-            'novo_painel': 'Novo Painel',
-            'ia': 'IA',
-            'auditoria': 'Auditoria',
-            'manutencao': 'Manutenção',
-        }
+        tipo_labels = dict(CardType.choices)
         
         status_labels = {
             'a_desenvolver': 'A Desenvolver',
@@ -317,7 +306,7 @@ def card_created_or_updated(sender, instance, created, **kwargs):
         if instance.data_inicio:
             descricao_parts.append(f'• Data de Início: {instance.data_inicio.strftime("%d/%m/%Y %H:%M")}')
         if instance.data_fim:
-            descricao_parts.append(f'• Data de Fim: {instance.data_fim.strftime("%d/%m/%Y %H:%M")}')
+            descricao_parts.append(f'• Prazo de Entrega: {instance.data_fim.strftime("%d/%m/%Y %H:%M")}')
         if instance.script_url:
             descricao_parts.append(f'• Script URL: {instance.script_url}')
         
@@ -519,44 +508,15 @@ def card_created_or_updated(sender, instance, created, **kwargs):
                     'tipo': 'Tipo',
                     'responsavel_id': 'Responsável',
                     'data_inicio': 'Data de Início',
-                    'data_fim': 'Data de Fim',
+                    'data_fim': 'Prazo de Entrega',
                 }
                 
                 # Mapeamento de valores para labels
-                prioridade_labels = {
-                    'baixa': 'Baixa',
-                    'media': 'Média',
-                    'alta': 'Alta',
-                    'absoluta': 'Absoluta',
-                }
+                prioridade_labels = dict(Priority.choices)
                 
-                area_labels = {
-                    'rpa': 'RPA',
-                    'frontend': 'Frontend',
-                    'backend': 'Backend',
-                    'script': 'Script',
-                    'sistema': 'Sistema',
-                }
+                area_labels = dict(CardArea.choices)
                 
-                tipo_labels = {
-                    'nova_robotizacao': 'Nova Robotização',
-                    'nova_automacao': 'Nova Automação',
-                    'feature': 'Feature',
-                    'bug': 'Bug',
-                    'refact_completo': 'Refact Completo',
-                    'refact_pontual': 'Refact Pontual',
-                    'otimizacao_processo': 'Otimização de Processo',
-                    'melhoria_fluxo': 'Melhoria de Fluxo',
-                    'novo_script': 'Novo Script',
-                    'ferramenta': 'Ferramenta',
-                    'qualidade': 'Qualidade',
-                    'teste_software': 'Teste de Software',
-                    'raspagem_dados': 'Raspagem de Dados',
-                    'novo_painel': 'Novo Painel',
-                    'ia': 'IA',
-                    'auditoria': 'Auditoria',
-                    'manutencao': 'Manutenção',
-                }
+                tipo_labels = dict(CardType.choices)
                 
                 # Verificar cada campo
                 if old_data.get('nome') != instance.nome:
@@ -610,7 +570,7 @@ def card_created_or_updated(sender, instance, created, **kwargs):
                 if old_data.get('data_fim') != instance.data_fim:
                     old_date = old_data.get('data_fim').strftime('%d/%m/%Y') if old_data.get('data_fim') else 'Não definida'
                     new_date = instance.data_fim.strftime('%d/%m/%Y') if instance.data_fim else 'Não definida'
-                    changes.append(f'Data de Fim: {old_date} → {new_date}')
+                    changes.append(f'Prazo de Entrega: {old_date} → {new_date}')
                 
                 # Verificar se card_comment mudou (tratando None e string vazia como equivalentes)
                 old_card_comment = str(old_data.get('card_comment')) if old_data.get('card_comment') else ''

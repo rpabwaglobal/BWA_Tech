@@ -519,6 +519,12 @@ CELERY_BEAT_SCHEDULE = {
         # O fechamento no instante correto usa Sprint.fechamento_em (não WeeklyPriorityConfig).
         'schedule': 300.0,  # a cada 5 min
     },
+    'formularios-atualizar-catalogo-portal': {
+        'task': 'formularios.atualizar_catalogo_portal',
+        # De hora em hora: mantém a cópia de segurança das listas do Portal
+        # (setores e colaboradores do formulário de card) sempre recente.
+        'schedule': crontab(minute=5),
+    },
     'feedbacks-liberar-pedidos': {
         'task': 'feedbacks.liberar_pedidos_no_prazo',
         # DE HORA EM HORA, no minuto 1. A REGRA continua sendo por DIA — a task

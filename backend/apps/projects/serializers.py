@@ -3,6 +3,7 @@ from django.utils import timezone
 import os
 import re
 import unicodedata
+from types import SimpleNamespace
 from apps.accounts.models import SetorCatalogo
 from .models import (
     Sprint,
@@ -20,11 +21,17 @@ from .models import (
     CardPin,
     Event,
     CardLog,
+    CardMudanca,
     Notification,
     UserNotificationPreference,
     WeeklyPriority,
     WeeklyPriorityConfig,
     CardArea,
+    AREAS_ATUAIS,
+    PRIORIDADES_ATUAIS,
+    TIPOS_ATUAIS,
+    Priority,
+    CardType,
     CardDueDateChangeRequest,
     CardReopenRequest,
     ScoreCriterion,
@@ -40,6 +47,9 @@ from apps.accounts.profile_picture_utils import get_profile_picture_url
 from apps.accounts.scoping import (cards_editaveis, projetos_editaveis,
                                    scope_cards, scope_projects, scope_sprints,
                                    scope_users, sprints_editaveis)
+from .campos_novos import exige_campos_novos
+from .historico_sprint import situacoes_de_quem_seguiu
+from .prazo import entregue_atrasado
 from .dev_time_format import format_minutos_uteis, format_segundos_corridos
 from .services import sprint_conflitante_na_janela
 
@@ -183,6 +193,26 @@ def _checar_pessoa_do_setor(serializer, valor, campo_id, msg_fora_do_escopo):
     return valor
 
 
+def _somar_quem_seguiu(dados, situacoes):
+    """Acrescenta às contagens da sprint os cards que já não estão nela."""
+    hoje = timezone.localdate()
+    for status, data_fim, finalizado_em in situacoes:
+        dados['cards_total'] += 1
+        if status == CardStatus.FINALIZADO and finalizado_em:
+            dados['cards_finalizados'] += 1
+            if entregue_atrasado(SimpleNamespace(data_fim=data_fim, finalizado_em=finalizado_em)):
+                dados['cards_entregues_atrasados'] += 1
+                dados['cards_em_atraso'] += 1
+        elif status == CardStatus.INVIABILIZADO:
+            dados['cards_inviabilizados'] += 1
+        elif status != CardStatus.FINALIZADO:
+            if status in (CardStatus.EM_DESENVOLVIMENTO, CardStatus.EM_HOMOLOGACAO):
+                dados['cards_em_andamento'] += 1
+            if data_fim and timezone.localtime(data_fim).date() < hoje:
+                dados['cards_abertos_atrasados'] += 1
+                dados['cards_em_atraso'] += 1
+
+
 class SprintSerializer(serializers.ModelSerializer):
     supervisor_name = serializers.SerializerMethodField()
     # Sem input_formats restritivos: usa o padrão DRF (ISO 8601 / parse_datetime),
@@ -203,6 +233,16 @@ class SprintSerializer(serializers.ModelSerializer):
         slug_field='codename', queryset=SetorCatalogo.objects.all(), required=False, allow_null=True)
     setores_compartilhados = serializers.SlugRelatedField(
         slug_field='codename', queryset=SetorCatalogo.objects.all(), many=True, required=False)
+
+    def to_representation(self, obj):
+        dados = super().to_representation(obj)
+        # Sprint fechada: o card que seguiu adiante continua contando nela, no
+        # estado em que saiu (RF9). Uma consulta para a listagem inteira.
+        if obj.finalizada and 'cards_total' in dados:
+            if not hasattr(self, '_seguiram'):
+                self._seguiram = situacoes_de_quem_seguiu('sprint_id')
+            _somar_quem_seguiu(dados, self._seguiram.get(obj.pk, ()))
+        return dados
 
     def get_supervisor_name(self, obj):
         return format_user_name(obj.supervisor)
@@ -354,6 +394,31 @@ class ProjectSerializer(serializers.ModelSerializer):
     gerente_name = serializers.SerializerMethodField()
     desenvolvedor_name = serializers.SerializerMethodField()
     arquivado_por_name = serializers.SerializerMethodField()
+    dono_name = serializers.SerializerMethodField()
+    segundo_dono_name = serializers.SerializerMethodField()
+
+    def to_representation(self, obj):
+        dados = super().to_representation(obj)
+        # Mesma soma da sprint: o projeto de uma sprint fechada conta também os
+        # cards que seguiram adiante (RF9).
+        if obj.sprint_id and obj.sprint.finalizada:
+            if not hasattr(self, '_seguiram'):
+                self._seguiram = situacoes_de_quem_seguiu('projeto_id')
+            for status, _data_fim, finalizado_em in self._seguiram.get(obj.pk, ()):
+                if 'cards_count' in dados:
+                    dados['cards_count'] += 1
+                if (status == CardStatus.FINALIZADO and finalizado_em
+                        and 'cards_entregues_count' in dados):
+                    dados['cards_entregues_count'] += 1
+                if status == CardStatus.EM_DESENVOLVIMENTO and 'cards_em_desenvolvimento_count' in dados:
+                    dados['cards_em_desenvolvimento_count'] += 1
+        return dados
+
+    def get_dono_name(self, obj):
+        return format_user_name(obj.dono) if obj.dono_id else None
+
+    def get_segundo_dono_name(self, obj):
+        return format_user_name(obj.segundo_dono) if obj.segundo_dono_id else None
 
     def get_gerente_name(self, obj):
         return format_user_name(obj.gerente_atribuido)
@@ -456,6 +521,7 @@ class ProjectSerializer(serializers.ModelSerializer):
                  'data_adiamento_solicitada', 'nova_data_prevista', 'adiamento_aprovado',
                  'arquivado', 'arquivado_em', 'arquivado_por', 'arquivado_por_name',
                  'is_system', 'setor', 'setores_compartilhados',
+                 'dono', 'dono_name', 'segundo_dono', 'segundo_dono_name',
                  'cards_count', 'cards_entregues_count', 'cards_em_desenvolvimento_count',
                  'created_at', 'updated_at']
         # `arquivado_em` e `arquivado_por` SÃO preenchidos pelo backend nas actions
@@ -465,7 +531,9 @@ class ProjectSerializer(serializers.ModelSerializer):
         # nunca editável via API pública para evitar marcar projetos arbitrários.
         read_only_fields = ['created_at', 'updated_at', 'data_criacao',
                             'arquivado', 'arquivado_em', 'arquivado_por', 'arquivado_por_name',
-                            'is_system']
+                            'is_system',
+                            # Donos só mudam pela rota `definir-donos` (permissão própria).
+                            'dono', 'segundo_dono']
 
 
 class UserNoteItemSerializer(serializers.ModelSerializer):
@@ -623,11 +691,22 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
     setor = serializers.SlugRelatedField(slug_field='codename', read_only=True)
     setores_compartilhados = serializers.SlugRelatedField(
         many=True, slug_field='codename', read_only=True)
+    # Motivo de INVIABILIZAR (PRD RF1): obrigatório ao mover o card para
+    # Inviabilizado e gravado no log de mudanças. Não é coluna do Card, só viaja
+    # na requisição (por isso `write_only`): o `validate()` o tira dos dados antes
+    # de gravar e o leva à linha do log via `_log_motivo`.
+    motivo_inviabilizacao = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, max_length=1000)
     responsavel_name = serializers.SerializerMethodField()
     responsavel_role = serializers.SerializerMethodField()
     responsavel_profile_picture_url = serializers.SerializerMethodField()
     criado_por_name = serializers.SerializerMethodField()
     criado_por_profile_picture_url = serializers.SerializerMethodField()
+    # Nome do Solicitante/Contato: gravado pelo servidor ao validar o id contra o
+    # Portal (ver `_resolver_solicitante_e_contato`). Nunca vem do cliente.
+    solicitante_nome = serializers.CharField(read_only=True)
+    contato_nome = serializers.CharField(read_only=True)
+    contato_setor = serializers.CharField(read_only=True)
 
     def get_responsavel_name(self, obj):
         return format_user_name(obj.responsavel)
@@ -652,6 +731,17 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
     # anotado (ex.: testes ou criação manual em scripts).
     events_count = serializers.SerializerMethodField()
     score_final = serializers.SerializerMethodField()
+    # Nome da sprint para onde o card foi, quando esta linha é o retrato dele numa
+    # sprint fechada (só leitura na tela). Nulo para o card ao vivo.
+    seguiu_para = serializers.SerializerMethodField()
+
+    projeto_atual = serializers.SerializerMethodField()
+
+    def get_seguiu_para(self, obj):
+        return getattr(obj, 'seguiu_para', None)
+
+    def get_projeto_atual(self, obj):
+        return getattr(obj, 'projeto_atual_id', None)
 
     def get_events_count(self, obj):
         # Quando o queryset usa .annotate(events_count=Count('events')),
@@ -666,6 +756,9 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
         # Score visível para TODOS os usuários (badge nos cards). A restrição a
         # admin/supervisor vale apenas para a PÁGINA de Score (atribuir/editar),
         # garantida nos endpoints /card-scores/ e /score-criterios/.
+        # A pontuação acompanha o card vivo, não o retrato da sprint passada.
+        if getattr(obj, 'seguiu_para', None):
+            return None
         try:
             return obj.score.score_final
         except CardScore.DoesNotExist:
@@ -755,8 +848,149 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
             status = self.instance.status
         if status == CardStatus.A_DESENVOLVER:
             attrs['data_inicio'] = None
+        self._validar_campos_novos(attrs, status)
+        self._validar_motivo_inviabilizacao(attrs, status)
         return attrs
-    
+
+    # ── Motivo de Inviabilizado ──
+
+    def _validar_motivo_inviabilizacao(self, attrs, status):
+        """Mover um card para Inviabilizado exige o motivo, que vai para o log.
+
+        Vale quando o card ESTÁ MUDANDO para esse status. Reenviar um card que já
+        está inviabilizado não pede nada (ele nem é editável). Projeto de sistema é
+        isento: lá o status é do fluxo, e não há uma pessoa decidindo inviabilizar.
+        O valor é tirado de `attrs` aqui para não chegar ao `Card.objects.create`.
+        """
+        motivo = (attrs.pop('motivo_inviabilizacao', '') or '').strip()
+        self._motivo_inviabilizacao = motivo
+        instance = self.instance
+        if instance is None or status != CardStatus.INVIABILIZADO:
+            return
+        if instance.status == CardStatus.INVIABILIZADO:
+            return
+        projeto = attrs.get('projeto') or instance.projeto
+        if getattr(projeto, 'is_system', False):
+            return
+        if not motivo:
+            raise serializers.ValidationError({
+                'motivo_inviabilizacao': ['Informe o motivo da inviabilização.']})
+
+    # ── RF1: Prioridade, Área, Tipo, Solicitante, Contato e datas previstas ──
+
+    #: (campo, valores atuais, rótulo) — o que `exige_campos_novos` obriga.
+    _CAMPOS_COM_LISTA_ATUAL = (
+        ('prioridade', PRIORIDADES_ATUAIS, 'Prioridade'),
+        ('area', AREAS_ATUAIS, 'Área'),
+        ('tipo', TIPOS_ATUAIS, 'Tipo'),
+    )
+
+    def _validar_campos_novos(self, attrs, status):
+        """Regra dos campos novos do card (ver `campos_novos` para a regra inteira)."""
+        instance = self.instance
+        criacao = instance is None
+        projeto = attrs.get('projeto') or (instance.projeto if instance else None)
+        exige = exige_campos_novos(projeto, status or CardStatus.A_DESENVOLVER, criacao)
+        erros = {}
+
+        # Prazo para o solicitante: na CRIAÇÃO qualquer um preenche; depois, só
+        # quem tem `edit_prazo_solicitante` muda (autorização por permissão, nunca
+        # por nome de cargo). Reenviar o mesmo valor não conta como alteração.
+        if (instance is not None and 'prazo_solicitante' in attrs
+                and attrs['prazo_solicitante'] != instance.prazo_solicitante):
+            request = self.context.get('request')
+            usuario = getattr(request, 'user', None)
+            if usuario is not None and not usuario.has_perm('accounts.edit_prazo_solicitante'):
+                erros['prazo_solicitante'] = [
+                    'Sem a permissão de alterar o prazo para o solicitante, ele só pode ser '
+                    'preenchido na criação do card.']
+
+        for campo, atuais, rotulo in self._CAMPOS_COM_LISTA_ATUAL:
+            if campo in attrs:
+                valor = attrs[campo]
+            elif instance is not None:
+                valor = getattr(instance, campo)
+            else:
+                valor = None  # card novo que nem mandou o campo
+            if not exige:
+                continue
+            if valor is None:
+                erros[campo] = [f'{rotulo} é obrigatória.' if campo != 'tipo' else 'Tipo é obrigatório.']
+            elif valor not in atuais:
+                # Valor legado (ex.: "Absoluta", "Backend"): vale para ler o card
+                # antigo, mas quem o trabalha escolhe uma das opções atuais.
+                erros[campo] = [f'Escolha uma das opções atuais de {rotulo}.']
+
+        self._resolver_solicitante_e_contato(attrs, instance, exige, erros)
+
+        inicio = attrs['data_inicio_prevista'] if 'data_inicio_prevista' in attrs else (
+            instance.data_inicio_prevista if instance else None)
+        fim = attrs['data_fim_prevista'] if 'data_fim_prevista' in attrs else (
+            instance.data_fim_prevista if instance else None)
+        if inicio and fim and fim < inicio:
+            erros['data_fim_prevista'] = [
+                'A Data Fim Prevista não pode ser anterior à Data Início Prevista.']
+
+        if erros:
+            raise serializers.ValidationError(erros)
+
+    def _resolver_solicitante_e_contato(self, attrs, instance, exige, erros):
+        """Confere os ids contra o Portal e grava o NOME junto, no servidor.
+
+        Só vai ao Portal (ou à cópia guardada) quando o id MUDA: salvar o card
+        sem mexer nesses campos nunca depende do Portal estar no ar.
+        """
+        from apps.formularios import portal_catalogo as pc
+
+        def atual(campo):
+            return getattr(instance, campo) if instance is not None else ''
+
+        # SOLICITANTE
+        if 'solicitante_id' in attrs and attrs['solicitante_id'] != atual('solicitante_id'):
+            novo = (attrs['solicitante_id'] or '').strip()
+            if not novo:
+                attrs['solicitante_id'], attrs['solicitante_nome'] = '', ''
+            else:
+                try:
+                    nome = pc.solicitante_valido(novo)
+                except pc.CatalogoIndisponivel:
+                    erros['solicitante_id'] = [
+                        'Não foi possível consultar os solicitantes: o Portal está '
+                        'indisponível e não há lista guardada.']
+                else:
+                    if nome is None:
+                        erros['solicitante_id'] = ['Solicitante inválido.']
+                    else:
+                        attrs['solicitante_id'], attrs['solicitante_nome'] = novo, nome
+        if exige and not erros.get('solicitante_id'):
+            efetivo = attrs.get('solicitante_id') if 'solicitante_id' in attrs else atual('solicitante_id')
+            if not efetivo:
+                erros['solicitante_id'] = ['Solicitante é obrigatório.']
+
+        # CONTATO
+        if 'contato_id' in attrs and attrs['contato_id'] != atual('contato_id'):
+            novo = (attrs['contato_id'] or '').strip()
+            if not novo:
+                attrs['contato_id'], attrs['contato_nome'], attrs['contato_setor'] = '', '', ''
+            else:
+                try:
+                    pessoa = pc.contato_valido(novo)
+                except pc.CatalogoIndisponivel:
+                    erros['contato_id'] = [
+                        'Não foi possível consultar os colaboradores: o Portal está '
+                        'indisponível e não há lista guardada.']
+                else:
+                    if pessoa is None:
+                        erros['contato_id'] = ['Contato inválido.']
+                    else:
+                        attrs['contato_id'] = novo
+                        attrs['contato_nome'] = pessoa['nome']
+                        attrs['contato_setor'] = pessoa['setor']
+        if exige and not erros.get('contato_id'):
+            efetivo = attrs.get('contato_id') if 'contato_id' in attrs else atual('contato_id')
+            if not efetivo:
+                erros['contato_id'] = ['Contato é obrigatório.']
+
     def validate_complexidade_custom_items(self, value):
         """Garantir que sempre seja uma lista"""
         if value is None:
@@ -831,36 +1065,11 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
                     return user.last_name
                 return user.username
             
-            prioridade_labels = {
-                'baixa': 'Baixa', 'media': 'Média', 'alta': 'Alta', 'absoluta': 'Absoluta',
-            }
-            area_labels = {
-                'rpa': 'RPA',
-                'frontend': 'Frontend',
-                'backend': 'Backend',
-                'script': 'Script',
-                'sistema': 'Sistema',
-                'automacao': 'Automação',
-            }
-            tipo_labels = {
-                'nova_robotizacao': 'Nova Robotização',
-                'nova_automacao': 'Nova Automação',
-                'feature': 'Feature',
-                'bug': 'Bug',
-                'refact_completo': 'Refact Completo',
-                'refact_pontual': 'Refact Pontual',
-                'otimizacao_processo': 'Otimização de Processo',
-                'melhoria_fluxo': 'Melhoria de Fluxo',
-                'novo_script': 'Novo Script',
-                'ferramenta': 'Ferramenta',
-                'qualidade': 'Qualidade',
-                'teste_software': 'Teste de Software',
-                'raspagem_dados': 'Raspagem de Dados',
-                'novo_painel': 'Novo Painel',
-                'ia': 'IA',
-                'auditoria': 'Auditoria',
-                'manutencao': 'Manutenção',
-            }
+            # Rótulos vêm do próprio enum: antes eram dicionários copiados aqui, e
+            # valor novo (RF1) ficava de fora e saía no log como o código cru.
+            prioridade_labels = dict(Priority.choices)
+            area_labels = dict(CardArea.choices)
+            tipo_labels = dict(CardType.choices)
             status_labels = {
                 'a_desenvolver': 'A Desenvolver', 'em_desenvolvimento': 'Em Desenvolvimento',
                 'parado_pendencias': 'Parado por Pendências', 'em_homologacao': 'Em Homologação',
@@ -882,7 +1091,7 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
             if instance.data_inicio:
                 descricao_parts.append(f'• Data de Início: {instance.data_inicio.strftime("%d/%m/%Y %H:%M")}')
             if instance.data_fim:
-                descricao_parts.append(f'• Data de Fim: {instance.data_fim.strftime("%d/%m/%Y %H:%M")}')
+                descricao_parts.append(f'• Prazo de Entrega: {instance.data_fim.strftime("%d/%m/%Y %H:%M")}')
             if instance.script_url:
                 descricao_parts.append(f'• Script URL: {instance.script_url}')
             
@@ -1083,6 +1292,10 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
         # Passar usuário da requisição para o signal
         if self.context.get('request') and hasattr(self.context['request'], 'user'):
             instance._request_user = self.context['request'].user
+        # O motivo vai para a linha de log do Status (RF3), na mesma gravação.
+        motivo = getattr(self, '_motivo_inviabilizacao', '')
+        if motivo and validated_data.get('status') == CardStatus.INVIABILIZADO:
+            instance._log_motivo = motivo
         return super().update(instance, validated_data)
 
     def validate_responsavel(self, responsavel):
@@ -1134,13 +1347,15 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
                  'responsavel', 'responsavel_name', 'responsavel_role', 'responsavel_profile_picture_url',
                  'criado_por', 'criado_por_name', 'criado_por_profile_picture_url',
                  'status', 'status_display', 'prioridade', 'prioridade_display',
+                 'solicitante_id', 'solicitante_nome', 'contato_id', 'contato_nome', 'contato_setor',
+                 'data_inicio_prevista', 'data_fim_prevista', 'prazo_solicitante',
                  'data_inicio', 'data_fim', 'finalizado_em',
                  'segundos_corridos_desenvolvimento', 'dias_corridos_desenvolvimento',
                  'dias_uteis_desenvolvimento',
                  'minutos_uteis_desenvolvimento', 'horas_uteis_desenvolvimento',
                  'complexidade_selected_items', 'complexidade_selected_development', 'complexidade_custom_items',
-                 'card_comment', 'links', 'events_count', 'score_final',
-                 'gerar_formulario_feedback',
+                 'card_comment', 'links', 'events_count', 'score_final', 'seguiu_para', 'projeto_atual',
+                 'gerar_formulario_feedback', 'motivo_inviabilizacao',
                  'setor', 'setores_compartilhados', 'created_at', 'updated_at']
         read_only_fields = [
             'created_at', 'updated_at', 'criado_por', 'finalizado_em',
@@ -1175,6 +1390,17 @@ class CardKanbanSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
     responsavel_profile_picture_url = serializers.SerializerMethodField()
     events_count = serializers.SerializerMethodField()
     score_final = serializers.SerializerMethodField()
+    # Nome da sprint para onde o card foi, quando esta linha é o retrato dele numa
+    # sprint fechada (só leitura na tela). Nulo para o card ao vivo.
+    seguiu_para = serializers.SerializerMethodField()
+
+    projeto_atual = serializers.SerializerMethodField()
+
+    def get_seguiu_para(self, obj):
+        return getattr(obj, 'seguiu_para', None)
+
+    def get_projeto_atual(self, obj):
+        return getattr(obj, 'projeto_atual_id', None)
 
     def get_responsavel_name(self, obj):
         return format_user_name(obj.responsavel) if obj.responsavel_id else None
@@ -1195,6 +1421,9 @@ class CardKanbanSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
         # Score visível para TODOS os usuários (badge nos cards). A restrição a
         # admin/supervisor vale apenas para a PÁGINA de Score (atribuir/editar),
         # garantida nos endpoints /card-scores/ e /score-criterios/.
+        # A pontuação acompanha o card vivo, não o retrato da sprint passada.
+        if getattr(obj, 'seguiu_para', None):
+            return None
         try:
             return obj.score.score_final
         except CardScore.DoesNotExist:
@@ -1214,7 +1443,7 @@ class CardKanbanSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
             'minutos_uteis_desenvolvimento', 'horas_uteis_desenvolvimento',
             'complexidade_selected_items', 'complexidade_selected_development',
             'complexidade_custom_items',
-            'card_comment', 'links', 'events_count', 'score_final',
+            'card_comment', 'links', 'events_count', 'score_final', 'seguiu_para', 'projeto_atual',
             # Só LEITURA aqui: o kanban da SprintDetails precisa saber se o
             # checkbox está marcado para exibi-lo no diálogo; a escrita continua
             # sendo a do `CardSerializer`.
@@ -1233,7 +1462,7 @@ class CardMetricsSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
     Sem nested completos, sem SerializerMethodField, sem display_X. Reduz o
     payload em ~70% vs CardSerializer e elimina o N+1 do events_count.
 
-    Campos denormalizados via select_related('projeto', 'projeto__sprint'):
+    Campos denormalizados via select_related('projeto', 'sprint'):
     - projeto_nome, projeto_is_system, projeto_arquivado
     - sprint (id da sprint do projeto)
 
@@ -1910,6 +2139,9 @@ class CardPickerSerializer(serializers.ModelSerializer):
         # Score visível para TODOS os usuários (badge nos cards). A restrição a
         # admin/supervisor vale apenas para a PÁGINA de Score (atribuir/editar),
         # garantida nos endpoints /card-scores/ e /score-criterios/.
+        # A pontuação acompanha o card vivo, não o retrato da sprint passada.
+        if getattr(obj, 'seguiu_para', None):
+            return None
         try:
             return obj.score.score_final
         except CardScore.DoesNotExist:
@@ -1992,3 +2224,19 @@ class CardAnexoSerializer(serializers.ModelSerializer):
         if value.size > CARD_ANEXO_MAX_FILE_SIZE:
             raise serializers.ValidationError('Arquivo muito grande (máx 25 MB).')
         return value
+
+
+class CardMudancaSerializer(serializers.ModelSerializer):
+    """Uma linha do log de mudanças do card (PRD RF3). Somente leitura."""
+    acao_display = serializers.CharField(source='get_acao_display', read_only=True)
+    tipo_data_display = serializers.CharField(source='get_tipo_data_display', read_only=True)
+
+    class Meta:
+        model = CardMudanca
+        fields = [
+            'id', 'criado_em', 'card_pk', 'card_nome', 'usuario_pk', 'usuario_nome',
+            'campo', 'campo_rotulo', 'valor_anterior', 'valor_novo',
+            'tipo_data', 'tipo_data_display', 'acao', 'acao_display',
+            'motivo', 'aprovado_por',
+        ]
+        read_only_fields = fields

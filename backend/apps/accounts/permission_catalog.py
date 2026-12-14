@@ -9,6 +9,10 @@ PERMISSION_CATALOG = [
     ('manage_closed_sprints', 'Editar/excluir sprints já finalizadas', 'Sprints'),
     ('finalize_sprints', 'Finalizar sprints', 'Sprints'),
     ('manage_projects', 'Criar e editar projetos', 'Projetos'),
+    # Dono e Segundo dono do projeto (PRD RF13): quem os escolhe é decisão de
+    # gestão, não de quem edita o projeto — por isso permissão própria, e não
+    # `manage_projects`, que vários cargos têm.
+    ('manage_donos_projeto', 'Definir o Dono e o Segundo dono dos projetos', 'Projetos'),
     ('delete_projects', 'Excluir projetos', 'Projetos'),
     ('manage_kanban_config', 'Gerenciar colunas do kanban e mover cards em massa', 'Projetos'),
     ('bulk_project_actions', 'Ações em massa em projetos (arquivar/excluir)', 'Projetos'),
@@ -23,6 +27,12 @@ PERMISSION_CATALOG = [
     # necessariamente delega a outra, e com uma permissão só não haveria como
     # dar a primeira sem a segunda.
     ('approve_card_reopen', 'Aprovar/rejeitar solicitações de reabertura de card', 'Cards'),
+    # O prazo combinado com quem pediu o trabalho não é do dev: ele PREENCHE ao
+    # criar o card, mas só quem tem esta permissão o ALTERA depois (PRD RF1).
+    ('edit_prazo_solicitante', 'Alterar o prazo para o solicitante de um card já criado', 'Cards'),
+    # Quem VÊ o histórico completo de mudanças de um card (PRD RF3, seção 3):
+    # os demais usuários veem tudo, exceto o log.
+    ('view_card_log', 'Ver o log de mudanças do card', 'Cards'),
     ('manage_weekly_priorities', 'Gerenciar prioridades semanais (criar/editar/excluir/fechar semana)', 'Prioridades'),
     ('approve_due_date_requests', 'Aprovar/rejeitar solicitações de mudança de data', 'Prioridades'),
     ('manage_others_due_date_requests', 'Editar/excluir solicitações de data de outros usuários', 'Prioridades'),

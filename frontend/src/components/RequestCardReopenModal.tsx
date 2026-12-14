@@ -382,7 +382,7 @@ export function RequestCardReopenModal({
             />
             {novaDataEntrega && !dataNoFuturo ? (
               <p className="text-xs text-[var(--color-destructive)]">
-                A nova data de entrega precisa estar no futuro.
+                O novo prazo de entrega precisa estar no futuro.
               </p>
             ) : (
               <p className="text-xs text-[var(--color-muted-foreground)]">
@@ -510,7 +510,7 @@ export function SelectCardToReopenDialog({
           <DialogTitle>Qual card você quer reabrir?</DialogTitle>
           <DialogDescription>
             Escolha um card já fechado (finalizado ou inviabilizado). Em seguida você informa a nova
-            data de entrega.
+            prazo de entrega.
           </DialogDescription>
         </DialogHeader>
 

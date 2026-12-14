@@ -833,7 +833,7 @@ class SetorViewSet(viewsets.ModelViewSet):
         # Suporte/Sugestões/Descartados continuam movíveis, como sempre foram.
         sprints_moviveis = Sprint.objects.filter(is_system=False)
         projetos_moviveis = Project.objects.exclude(sprint__is_system=True)
-        cards_moviveis = Card.objects.exclude(projeto__sprint__is_system=True)
+        cards_moviveis = Card.objects.exclude(sprint__is_system=True)
 
         from apps.projects.services import conflitos_ao_mover_sprints
         ids_movendo = list(sprint_ids or [])
@@ -859,7 +859,7 @@ class SetorViewSet(viewsets.ModelViewSet):
                     result['sprints'] = sprints_moviveis.filter(id__in=sprint_ids).update(setor=setor)
                     # propaga em árvore: projetos e cards seguem a sprint
                     result['projetos'] = projetos_moviveis.filter(sprint_id__in=sprint_ids).update(setor=setor)
-                    result['cards'] = cards_moviveis.filter(projeto__sprint_id__in=sprint_ids).update(setor=setor)
+                    result['cards'] = cards_moviveis.filter(sprint_id__in=sprint_ids).update(setor=setor)
                 if project_ids:
                     result['projetos'] = result.get('projetos', 0) + projetos_moviveis.filter(
                         id__in=project_ids).update(setor=setor)

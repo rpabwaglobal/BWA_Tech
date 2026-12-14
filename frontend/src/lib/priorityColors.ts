@@ -5,6 +5,13 @@ const PRIORITY_BASE_COLORS: Record<string, string> = {
   media: '#ffeeb0',
   alta: '#fea1a0',
   absoluta: '#888888',
+  // RF1/RF8 (PRD dez/2026): cada prioridade nova herda a cor do degrau equivalente
+  // da tabela de migração, para o quadro não mudar de aparência quando um card for
+  // reclassificado.
+  urgente: '#888888',
+  prioridade_bwa: '#fea1a0',
+  melhoria_com_ganho: '#ffeeb0',
+  demais_pedidos: '#acd89b',
 };
 
 export function getPriorityColor(prioridade: string): string {
@@ -16,7 +23,14 @@ export function getPriorityColor(prioridade: string): string {
     case 'alta':
       return 'border-l-[#fea1a0] bg-[#fea1a0]';
     case 'absoluta':
+    case 'urgente':
       return 'border-l-[#888888] bg-[#888888]';
+    case 'prioridade_bwa':
+      return 'border-l-[#fea1a0] bg-[#fea1a0]';
+    case 'melhoria_com_ganho':
+      return 'border-l-[#ffeeb0] bg-[#ffeeb0]';
+    case 'demais_pedidos':
+      return 'border-l-[#acd89b] bg-[#acd89b]';
     default:
       return 'border-l-gray-300 bg-transparent';
   }
@@ -32,6 +46,14 @@ export function getPriorityLabel(prioridade: string): string {
       return 'Alta';
     case 'absoluta':
       return 'Absoluta';
+    case 'urgente':
+      return 'Urgente';
+    case 'prioridade_bwa':
+      return 'Prioridade BWA';
+    case 'melhoria_com_ganho':
+      return 'Melhoria com Ganho';
+    case 'demais_pedidos':
+      return 'Demais Pedidos';
     default:
       return 'Media';
   }

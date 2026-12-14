@@ -16,12 +16,28 @@ def check_card_deadlines():
     """
     Verifica cards com data_fim próxima e cria notificações de alerta.
     Roda a cada minuto.
+
+    SÓ olha cards de sprint NÃO finalizada (BUG2 do PRD de dez/2026). Antes
+    varria o sistema inteiro: card que ficou aberto numa sprint já encerrada
+    seguia "atrasado" para sempre e gerava aviso a cada 2 horas — em produção
+    eram ~2.250 por dia e 357 mil acumulados, com o sino cheio de sprints que
+    ninguém mais acompanha. Sprint finalizada já passou pela virada, e o que
+    sobrou nela deixou de ser responsabilidade dela.
+
+    O aviso de ATRASO é no máximo UM POR DIA por card (ver `inicio_do_dia`); os
+    de 24 h, 1 h e 10 min já são pontuais (janela estreita) e só precisam do
+    escopo acima.
     """
     now = timezone.now()
-    
+    # Início do dia no fuso do projeto: "um por dia" é por dia de calendário,
+    # não "24 horas desde o último" (que deslizaria uns minutos a cada dia).
+    inicio_do_dia = timezone.localtime(now).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+
     # Buscar cards com data_fim definida e que não estão finalizados/inviabilizados
     cards = Card.objects.filter(
         data_fim__isnull=False,
+        sprint__finalizada=False,
     ).exclude(
         status__in=['finalizado', 'inviabilizado']
     ).select_related('responsavel', 'projeto', 'projeto__gerente_atribuido')
@@ -37,11 +53,14 @@ def check_card_deadlines():
         
         # Card atrasado
         if prazo_vencido(card.data_fim, now):
-            # Verificar se já existe notificação de atraso recente
+            # Já avisou HOJE? Atraso persiste (o card segue atrasado até ser
+            # entregue), então a janela de 2 horas dos outros tipos geraria um
+            # aviso novo a cada 2 horas, para sempre. Um por dia mantém o
+            # lembrete sem virar spam.
             existing = Notification.objects.filter(
                 card_id=card.id,
                 tipo=NotificationType.CARD_OVERDUE,
-                data_criacao__gte=recent_threshold
+                data_criacao__gte=inicio_do_dia
             ).exists()
             
             if not existing:
@@ -56,7 +75,7 @@ def check_card_deadlines():
                         user_id=user_id,
                         tipo=NotificationType.CARD_OVERDUE,
                         titulo='Card Atrasado',
-                        mensagem=f'O card "{card.nome}" está atrasado. Data de entrega: {card.data_fim.strftime("%d/%m/%Y %H:%M")}',
+                        mensagem=f'O card "{card.nome}" está atrasado. Prazo de entrega: {card.data_fim.strftime("%d/%m/%Y %H:%M")}',
                         card_id=card.id,
                         project_id=card.projeto.id,
                         metadata={
@@ -86,7 +105,7 @@ def check_card_deadlines():
                         user_id=user_id,
                         tipo=NotificationType.CARD_DUE_24H,
                         titulo='Card Vence em 24 Horas',
-                        mensagem=f'O card "{card.nome}" vence em 24 horas. Data de entrega: {card.data_fim.strftime("%d/%m/%Y %H:%M")}',
+                        mensagem=f'O card "{card.nome}" vence em 24 horas. Prazo de entrega: {card.data_fim.strftime("%d/%m/%Y %H:%M")}',
                         card_id=card.id,
                         project_id=card.projeto.id,
                         metadata={
@@ -116,7 +135,7 @@ def check_card_deadlines():
                         user_id=user_id,
                         tipo=NotificationType.CARD_DUE_1H,
                         titulo='Card Vence em 1 Hora',
-                        mensagem=f'O card "{card.nome}" vence em 1 hora. Data de entrega: {card.data_fim.strftime("%d/%m/%Y %H:%M")}',
+                        mensagem=f'O card "{card.nome}" vence em 1 hora. Prazo de entrega: {card.data_fim.strftime("%d/%m/%Y %H:%M")}',
                         card_id=card.id,
                         project_id=card.projeto.id,
                         metadata={
@@ -146,7 +165,7 @@ def check_card_deadlines():
                         user_id=user_id,
                         tipo=NotificationType.CARD_DUE_10MIN,
                         titulo='Card Vence em 10 Minutos',
-                        mensagem=f'O card "{card.nome}" vence em 10 minutos. Data de entrega: {card.data_fim.strftime("%d/%m/%Y %H:%M")}',
+                        mensagem=f'O card "{card.nome}" vence em 10 minutos. Prazo de entrega: {card.data_fim.strftime("%d/%m/%Y %H:%M")}',
                         card_id=card.id,
                         project_id=card.projeto.id,
                         metadata={

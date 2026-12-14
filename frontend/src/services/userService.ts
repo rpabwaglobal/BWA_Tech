@@ -53,6 +53,12 @@ export type User = {
    * cache local ANTES deste campo existir voltam sem ele. Não teste com
    * `=== true`; use o helper `participaDoTrabalho`, que falha em aberto. */
   participa_do_trabalho?: boolean;
+  /** A pessoa EXECUTA o trabalho: participa (`view_content`) e não supervisiona
+   * as prioridades (`manage_weekly_priorities`). É o que separa quem faz de quem
+   * supervisiona, sem comparar nome de cargo. Visível para todos, como
+   * `participa_do_trabalho`. Opcional pelo mesmo motivo (cache local antigo); use
+   * o helper `executaOTrabalho`. */
+  executa_o_trabalho?: boolean;
   profile_picture_url?: string | null;
   date_joined?: string;
 };
@@ -65,6 +71,15 @@ export type User = {
  * com todo mundo e o usuário acha que quebrou". */
 export function participaDoTrabalho(user: Pick<User, 'participa_do_trabalho'>): boolean {
   return user.participa_do_trabalho !== false;
+}
+
+/** A pessoa executa o trabalho (não só o supervisiona)?
+ *
+ * Falha em ABERTO pelo mesmo motivo de `participaDoTrabalho`: payload guardado
+ * em cache local antes do campo existir volta sem ele, e esconder todo mundo é
+ * pior do que mostrar um supervisor a mais até o cache virar. */
+export function executaOTrabalho(user: Pick<User, 'executa_o_trabalho'>): boolean {
+  return user.executa_o_trabalho !== false;
 }
 
 export type PermissionCatalogEntry = {

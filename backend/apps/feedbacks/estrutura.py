@@ -312,7 +312,7 @@ def gerar_pedido_do_card_finalizado(card_id: int) -> dict:
         from apps.projects.models import Card
 
         card = (
-            Card.objects.select_related('projeto', 'projeto__sprint')
+            Card.objects.select_related('projeto', 'sprint')
             .filter(pk=card_id)
             .first()
         )

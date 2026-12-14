@@ -23,6 +23,7 @@ from apps.feedbacks.views import FeedbackPublicoView
 
 from apps.formularios.portal_views import PortalFormulariosJWTView
 from apps.formularios.portal_proxy_views import PortalFormulariosProxyView
+from apps.formularios.portal_catalogo_views import PortalContatosView, PortalSolicitantesView
 
 urlpatterns = [
     path('api/', api_root, name='api-root'),
@@ -31,6 +32,8 @@ urlpatterns = [
     path('api/users/register/', RegisterView.as_view(), name='register'),
     path('api/users/login/', LoginView.as_view(), name='login'),
     path('api/portal/formularios-access/', PortalFormulariosJWTView.as_view(), name='portal-formularios-access'),
+    path('api/portal/solicitantes/', PortalSolicitantesView.as_view(), name='portal-solicitantes'),
+    path('api/portal/contatos/', PortalContatosView.as_view(), name='portal-contatos'),
     path('api/portal-formularios/<path:path>', PortalFormulariosProxyView.as_view(), name='portal-formularios-proxy'),
     # Feedback anônimo: token no PATH (query string cai no access log e no
     # header Referer enviado a terceiros). Registrada aqui, antes dos include(),

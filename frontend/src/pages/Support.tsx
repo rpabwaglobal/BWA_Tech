@@ -73,6 +73,7 @@ import {
 import { SuporteTicketTimelinePanel } from '@/components/SuporteTicketTimelinePanel';
 import { ConclusaoModal } from '@/components/ConclusaoModal';
 import { PendenciaModal } from '@/components/PendenciaModal';
+import { ModalDadosObrigatorios, type CampoObrigatorio } from '@/components/kanban/ModalDadosObrigatorios';
 import { useSuporteKanbanWebSocket } from '@/hooks/useSuporteKanbanWebSocket';
 import {
   getFormulariosApiBase,
@@ -143,6 +144,9 @@ const STAGES = [
 type StageKey = (typeof STAGES)[number]['key'];
 
 /** Etapas onde paginamos (volume alto). */
+// Fora do componente de propósito: o aviso compara a lista por identidade.
+const CAMPOS_PARA_CONCLUIR: CampoObrigatorio[] = ['resolucao'];
+
 const PAGED_STAGES: ReadonlySet<StageKey> = new Set(['finalizado', 'inviabilizado']);
 const SUPORTE_PAGE_SIZE = 50;
 
@@ -489,6 +493,8 @@ export default function Support() {
   const [concludingTicketId, setConcludingTicketId] = useState<number | null>(null);
   const [pendingInviabilizarChamado, setPendingInviabilizarChamado] = useState<ChamadoSuporte | null>(null);
   const [pendingPendenciaChamado, setPendingPendenciaChamado] = useState<ChamadoSuporte | null>(null);
+  // Arrastou para Concluído sem a descrição da resolução: aviso "falta um dado".
+  const [faltaResolucao, setFaltaResolucao] = useState<ChamadoSuporte | null>(null);
   const [assignUsers, setAssignUsers] = useState<User[]>([]);
   const [timelineRefreshNonce, setTimelineRefreshNonce] = useState(0);
   const [suporteSearchQuery, setSuporteSearchQuery] = useState('');
@@ -531,8 +537,30 @@ export default function Support() {
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
   );
 
+  // BUG1 (PRD dez/2026): o card "voltava" para a coluna anterior (ou demorava a sair
+  // de "A desenvolver"). Causa: a recarga da lista (polling de 15 s ou `load()`)
+  // pedia ao Portal ANTES do PATCH terminar e respondia DEPOIS dele — o `setItems`
+  // da resposta velha desfazia o card recém-movido, e o polling seguinte o movia
+  // de novo (o "vai e volta"). Duas travas, ambas só em memória:
+  //   - `versaoListaRef` muda no início e no fim de cada alteração local; uma
+  //     listagem que começou numa versão e termina em outra é DESCARTADA.
+  //   - `mutacoesEmAndamentoRef` impede o polling de disparar no meio de uma.
+  const versaoListaRef = useRef(0);
+  const mutacoesEmAndamentoRef = useRef(0);
+  const mutar = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
+    mutacoesEmAndamentoRef.current += 1;
+    versaoListaRef.current += 1;
+    try {
+      return await fn();
+    } finally {
+      mutacoesEmAndamentoRef.current -= 1;
+      versaoListaRef.current += 1;
+    }
+  }, []);
+
   const load = useCallback(async (opts?: { silent?: boolean }) => {
     const silent = opts?.silent === true;
+    const versaoNoInicio = versaoListaRef.current;
     try {
       if (!silent) {
         setLoading(true);
@@ -562,6 +590,9 @@ export default function Support() {
       }
 
       const data = await suporteService.listByUsuario();
+      // Resposta de uma listagem que começou antes de uma alteração local (ou
+      // que ainda está em curso): é mais VELHA que a tela, então não a aplica.
+      if (versaoListaRef.current !== versaoNoInicio || mutacoesEmAndamentoRef.current > 0) return;
       setItems(data);
     } catch (e: unknown) {
       if (!silent) {
@@ -790,6 +821,7 @@ export default function Support() {
     const intervalMs = proxyThroughDjango() ? 15000 : 4000;
     const id = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
+      if (mutacoesEmAndamentoRef.current > 0) return;
       void load({ silent: true });
     }, intervalMs);
     return () => window.clearInterval(id);
@@ -1058,13 +1090,37 @@ export default function Support() {
 
   const applyPatchAndRefresh = useCallback(
     async (id: number, patch: PatchChamadoSuportePayload, before: ChamadoSuporte) => {
-      const updated = await suporteService.patch(id, patch);
-      setItems((prev) => prev.map((x) => (x.id === id ? updated : x)));
-      setDetailChamado((d) => (d?.id === id ? updated : d));
+      // Atualização OTIMISTA: o card muda de coluna na hora, sem esperar o Portal
+      // (o PATCH ainda faz uma consulta extra antes de gravar). Só os três campos
+      // que definem a coluna — `tipo`/`item` não entram, porque `tipo` na tela é objeto.
+      const otimista = {
+        ...before,
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.responsavel_solucao !== undefined
+          ? { responsavel_solucao: patch.responsavel_solucao }
+          : {}),
+        ...(patch.descricao_resolucao !== undefined
+          ? { descricao_resolucao: patch.descricao_resolucao }
+          : {}),
+      } as ChamadoSuporte;
+      const trocar = (novo: ChamadoSuporte) => {
+        setItems((prev) => prev.map((x) => (x.id === id ? novo : x)));
+        setDetailChamado((d) => (d?.id === id ? novo : d));
+      };
+      const updated = await mutar(async () => {
+        trocar(otimista);
+        try {
+          return await suporteService.patch(id, patch);
+        } catch (err) {
+          trocar(before); // falhou: o card volta para onde estava
+          throw err;
+        }
+      });
+      trocar(updated);
       await logSuporteChamadoChanges(before, updated, getKanbanStageLabel, getKanbanStageKey);
       bumpTimeline();
     },
-    [bumpTimeline],
+    [bumpTimeline, mutar],
   );
 
   const handlePendenciaConfirm = useCallback(
@@ -1137,9 +1193,15 @@ export default function Support() {
     }
 
     if (targetStage === 'finalizado') {
-      setError(
-        'Para concluir, abra o ticket e preencha «Descrição da resolução» em seguida clique em «Concluir card».',
-      );
+      // Concluir exige a descrição da resolução, que se escreve DENTRO do chamado
+      // (e o botão «Concluir card» de lá confirma). Antes a falta virava uma
+      // mensagem discreta no topo; agora é o mesmo aviso "falta um dado" das
+      // outras colunas. Com a descrição já salva, só resta confirmar: abre o chamado.
+      if (!stripPendenciaMarker(chamado.descricao_resolucao ?? '').trim()) {
+        setFaltaResolucao(chamado);
+      } else {
+        setDetailChamado(chamado);
+      }
       return;
     }
 
@@ -1794,6 +1856,7 @@ export default function Support() {
         bumpTimeline={bumpTimeline}
         concludingTicketId={concludingTicketId}
         onConcluirTicket={handleConcluirTicketNoCard}
+        onMutar={mutar}
         onUpdated={(c) => {
           setItems((prev) => prev.map((x) => (x.id === c.id ? c : x)));
           setDetailChamado((d) => (d?.id === c.id ? c : d));
@@ -1810,6 +1873,19 @@ export default function Support() {
         }
         variant="inviabilizado"
         nameLabel="Ticket"
+      />
+
+      <ModalDadosObrigatorios
+        aberto={!!faltaResolucao}
+        etapa="Concluído"
+        campos={CAMPOS_PARA_CONCLUIR}
+        nota="O chamado continua em sua etapa atual. Ao preencher, clique em «Concluir card» para finalizar."
+        onPreencher={() => {
+          const chamado = faltaResolucao;
+          setFaltaResolucao(null);
+          if (chamado) setDetailChamado(chamado);
+        }}
+        onCancelar={() => setFaltaResolucao(null)}
       />
 
       <PendenciaModal
@@ -2294,6 +2370,7 @@ export function ChamadoDetailDialog({
   concludingTicketId,
   onConcluirTicket,
   onUpdated,
+  onMutar,
   onError,
 }: {
   chamado: ChamadoSuporte | null;
@@ -2311,6 +2388,8 @@ export function ChamadoDetailDialog({
     extras?: { link?: string | null; arquivo?: File | null },
   ) => void | Promise<void>;
   onUpdated: (c: ChamadoSuporte) => void;
+  /** Envolve uma alteração para a listagem em segundo plano não a desfazer (BUG1). */
+  onMutar?: <T,>(fn: () => Promise<T>) => Promise<T>;
   onError: (m: string) => void;
 }) {
   const [responsavelUserId, setResponsavelUserId] = useState('');
@@ -2426,10 +2505,22 @@ export function ChamadoDetailDialog({
       setSaving(true);
       const nomeReserva = responsavelNomeFromUserId(users, responsavelUserId).trim();
       const novoResponsavel = assigneeName.trim() || nomeReserva || null;
-      const updated = await suporteService.patch(chamado.id, {
+      const payload: PatchChamadoSuportePayload = {
         status: 'Em andamento',
         responsavel_solucao: novoResponsavel,
         descricao_resolucao: stripPendenciaMarker(chamado.descricao_resolucao ?? '').trim() || null,
+      };
+      // Otimista: o card sai de "A desenvolver" ao clicar, e volta se o Portal recusar.
+      const otimista = { ...chamado, ...payload } as ChamadoSuporte;
+      const executar = onMutar ?? (<T,>(fn: () => Promise<T>) => fn());
+      const updated = await executar(async () => {
+        onUpdated(otimista);
+        try {
+          return await suporteService.patch(chamado.id, payload);
+        } catch (err) {
+          onUpdated(antes);
+          throw err;
+        }
       });
       setResponsavelUserId(userIdFromResponsavelNome(users, updated.responsavel_solucao));
       onUpdated(updated);

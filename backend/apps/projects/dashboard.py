@@ -112,7 +112,7 @@ class DashboardResumoView(APIView):
             projeto__in=projetos_qs, status=CardStatus.FINALIZADO
         ).count()
         entregues_ativas = Card.objects.filter(
-            projeto__in=projetos_qs, projeto__sprint_id__in=ids_em_andamento,
+            projeto__in=projetos_qs, sprint_id__in=ids_em_andamento,
             status=CardStatus.FINALIZADO,
         ).count()
 
@@ -133,7 +133,7 @@ class DashboardResumoView(APIView):
 
         em_desenvolvimento_qs = (
             cards_qs.filter(status=CardStatus.EM_DESENVOLVIMENTO)
-            .select_related('projeto', 'projeto__sprint', 'responsavel')
+            .select_related('projeto', 'sprint', 'responsavel')
             .order_by('-created_at')
         )
 

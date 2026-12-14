@@ -100,6 +100,44 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 3.0.0
+
+Data: 14/12/2026 · migração de banco: **sim** (`projects.0069` a `0078`, `accounts.0029` a `0032`, `geekday.0009` e `0010`, `formularios.0015`)
+
+> Ainda não publicada. Antes de publicar, ver no Runbook "Publicar as mudanças
+> do PRD de dez/2026": backup, carga de donos e histórico de sprints.
+
+**Muda o jeito de trabalhar**
+
+- **A virada da sprint move o card em vez de copiar.** O mesmo número segue com
+  tudo; a sprint fechada continua mostrando e contando cada card como ele estava,
+  só para leitura, e o card mostra por quais sprints passou.
+- **Card novo exige Prioridade, Área, Tipo, Solicitante e Contato**, com listas
+  novas de prioridade, área e tipo. Card antigo passa a exigir ao entrar em uma
+  etapa de trabalho.
+- Mover para **Inviabilizado pede o motivo**, um card ou em lote.
+- **Geek Day com uma fila só** e escolha de quem participa; o setor "Processos"
+  sai se estiver sem uso.
+
+**Funcionalidades**
+
+- Datas previstas e **prazo para o solicitante** no card.
+- **Dono e Segundo dono** por projeto, na tela de Pessoas.
+- "Meus Cards" com a opção **Por status**.
+- Registro imutável das mudanças do card (ainda sem tela).
+
+**Consertos**
+
+- Avisos de prazo repetidos no sino, de sprints já encerradas.
+- Chamado do Suporte que ia e voltava ao ser arrastado; arrastar para Concluído
+  sem a resolução agora avisa o que falta.
+- Demora para abrir a criação de card fora do projeto.
+- Hora cortada nos campos de data.
+- "Data e Hora de Entrega" passou a se chamar **Prazo de Entrega**, com a data de
+  conclusão logo abaixo.
+
+---
+
 ## 2.10.1
 
 Data: 19/11/2026 · migração de banco: não

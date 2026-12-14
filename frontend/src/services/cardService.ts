@@ -1,5 +1,21 @@
 import api from './api';
 
+export type PassagemDeSprint = {
+  sprint: string;
+  /** Fechamento da sprint; nulo na sprint ainda aberta. */
+  encerrada_em: string | null;
+  status: string;
+  status_rotulo: string;
+  responsavel_nome: string;
+  data_fim: string | null;
+  /** Quando foi concluído; só existe na sprint em que isso aconteceu. */
+  finalizado_em: string | null;
+  /** Sprint ainda aberta: situação ao vivo, não foto de fechamento. */
+  atual: boolean;
+  /** A linha correspondente ao card que está aberto na tela. */
+  aberta_aqui: boolean;
+};
+
 export type ProjectDetail = {
   id: string;
   nome: string;
@@ -55,6 +71,16 @@ export type Card = {
   status_display?: string;
   prioridade: string;
   prioridade_display?: string;
+  /** RF1 (PRD dez/2026). Solicitante e Contato guardam o id do Portal E o nome:
+   *  o card nunca depende do Portal para ser exibido. Vazio nos cards antigos. */
+  solicitante_id?: string;
+  solicitante_nome?: string;
+  contato_id?: string;
+  contato_nome?: string;
+  contato_setor?: string;
+  data_inicio_prevista?: string | null;
+  data_fim_prevista?: string | null;
+  prazo_solicitante?: string | null;
   data_inicio?: string | null;
   data_fim?: string | null;
   /** Instant em que o card passou a finalizado pela última vez (API). */
@@ -69,6 +95,10 @@ export type Card = {
   complexidade_custom_items?: Array<{ id: string; label: string; hours: number }>;
   card_comment?: string | null;
   events_count?: number;
+  /** Preenchido só no retrato de um card numa sprint fechada: para onde ele foi (RF9). */
+  seguiu_para?: string | null;
+  /** Projeto em que o card do retrato está hoje. */
+  projeto_atual?: number | string | null;
   /** Score final do card (null se ainda não pontuado). DecimalField → string. */
   score_final?: string | null;
   /**
@@ -86,6 +116,8 @@ export type Card = {
 };
 
 export type CardCreate = {
+  /** Só na ida para Inviabilizado: obrigatório, vai para o log (PRD RF1). Não é lido de volta. */
+  motivo_inviabilizacao?: string;
   nome: string;
   descricao?: string;
   script_url?: string | null;
@@ -95,6 +127,11 @@ export type CardCreate = {
   responsavel?: string | null; // UUID
   status?: string;
   prioridade?: string;
+  solicitante_id?: string;
+  contato_id?: string;
+  data_inicio_prevista?: string | null;
+  data_fim_prevista?: string | null;
+  prazo_solicitante?: string | null;
   data_inicio?: string | null;
   data_fim?: string | null;
   complexidade_selected_items?: string[];
@@ -106,42 +143,89 @@ export type CardCreate = {
   gerar_formulario_feedback?: boolean;
 };
 
-// Opções para os campos
-export const CARD_AREAS = [
+// Opções para os campos.
+//
+// DUAS LISTAS POR CAMPO (RF1/RF8 do PRD de dez/2026):
+//   - `*_ATUAIS`: o que um card NOVO, ou reclassificado, pode escolher;
+//   - `*_ANTIGAS`: valores que ainda existem em cards antigos e continuam sendo
+//     exibidos, filtrados e somados nas métricas, mas que ninguém mais escolhe.
+// `CARD_AREAS`/`CARD_TYPES`/`CARD_PRIORITIES` são a UNIÃO das duas: servem para
+// rótulo e para filtro. Formulário de card usa `opcoesDoCampo`, nunca a união —
+// senão a lista nova volta a oferecer valor que o backend recusa.
+export const CARD_AREAS_ATUAIS = [
   { value: 'rpa', label: 'RPA' },
+  { value: 'consulta', label: 'Consulta' },
+  { value: 'painel', label: 'Painel' },
+  { value: 'sistema', label: 'Sistema' },
+  { value: 'especialista', label: 'Especialista' },
   { value: 'automacao', label: 'Automação' },
+];
+export const CARD_AREAS_ANTIGAS = [
   { value: 'frontend', label: 'Frontend' },
   { value: 'backend', label: 'Backend' },
   { value: 'script', label: 'Script' },
-  { value: 'sistema', label: 'Sistema' },
 ];
+export const CARD_AREAS = [...CARD_AREAS_ATUAIS, ...CARD_AREAS_ANTIGAS];
 
-export const CARD_TYPES = [
+export const CARD_TYPES_ATUAIS = [
   { value: 'nova_robotizacao', label: 'Nova Robotização' },
   { value: 'nova_automacao', label: 'Nova Automação' },
+  { value: 'novo_painel', label: 'Novo Painel' },
+  { value: 'novo_especialista', label: 'Novo Especialista' },
+  { value: 'novo_sistema', label: 'Novo Sistema' },
   { value: 'feature', label: 'Feature' },
   { value: 'bug', label: 'Bug' },
   { value: 'refact_completo', label: 'Refact Completo' },
   { value: 'refact_pontual', label: 'Refact Pontual' },
+  { value: 'raspagem_dados', label: 'Raspagem de Dados' },
+  { value: 'manutencao', label: 'Manutenção' },
+  { value: 'auditoria', label: 'Auditoria' },
+  { value: 'analise_teste_qualidade', label: 'Análise/Teste/Qualidade' },
+  { value: 'micro_ajuste', label: 'Micro Ajuste' },
+];
+export const CARD_TYPES_ANTIGOS = [
   { value: 'otimizacao_processo', label: 'Otimização de Processo' },
   { value: 'melhoria_fluxo', label: 'Melhoria de Fluxo' },
   { value: 'novo_script', label: 'Novo Script' },
   { value: 'ferramenta', label: 'Ferramenta' },
   { value: 'qualidade', label: 'Qualidade' },
   { value: 'teste_software', label: 'Teste de Software' },
-  { value: 'raspagem_dados', label: 'Raspagem de Dados' },
-  { value: 'novo_painel', label: 'Novo Painel' },
   { value: 'ia', label: 'IA' },
-  { value: 'auditoria', label: 'Auditoria' },
-  { value: 'manutencao', label: 'Manutenção' },
 ];
+export const CARD_TYPES = [...CARD_TYPES_ATUAIS, ...CARD_TYPES_ANTIGOS];
 
-export const CARD_PRIORITIES = [
+export const CARD_PRIORITIES_ATUAIS = [
+  { value: 'urgente', label: 'Urgente' },
+  { value: 'prioridade_bwa', label: 'Prioridade BWA' },
+  { value: 'melhoria_com_ganho', label: 'Melhoria com Ganho' },
+  { value: 'demais_pedidos', label: 'Demais Pedidos' },
+];
+export const CARD_PRIORITIES_ANTIGAS = [
   { value: 'baixa', label: 'Baixa' },
   { value: 'media', label: 'Média' },
   { value: 'alta', label: 'Alta' },
   { value: 'absoluta', label: 'Absoluta' },
 ];
+export const CARD_PRIORITIES = [...CARD_PRIORITIES_ATUAIS, ...CARD_PRIORITIES_ANTIGAS];
+
+type Opcao = { value: string; label: string };
+
+/**
+ * Opções de um campo num FORMULÁRIO de card: as atuais e, se o card já traz um
+ * valor antigo, esse valor também — marcado "(antigo)". Sem isso o select de um
+ * card antigo apareceria vazio, como se o dado tivesse sumido. Quem decide se o
+ * valor antigo pode ser salvo é o backend (só vale enquanto o card não é
+ * trabalhado); aqui a pessoa só enxerga o que há e escolhe uma opção atual.
+ */
+export function opcoesDoCampo(atuais: Opcao[], antigas: Opcao[], valor: string | undefined): Opcao[] {
+  const antiga = valor ? antigas.find((o) => o.value === valor) : undefined;
+  return antiga ? [...atuais, { value: antiga.value, label: `${antiga.label} (antigo)` }] : atuais;
+}
+
+/** O valor é uma das opções atuais? (Vazio e antigo: não.) */
+export function ehOpcaoAtual(atuais: Opcao[], valor: string | undefined): boolean {
+  return !!valor && atuais.some((o) => o.value === valor);
+}
 
 export const CARD_STATUSES = [
   { value: 'a_desenvolver', label: 'A Desenvolver' },
@@ -260,7 +344,10 @@ export const cardService = {
     return allCards;
   },
 
-  async getByProject(projectId: string, options?: { includeSuggestions?: boolean }): Promise<Card[]> {
+  async getByProject(
+    projectId: string,
+    options?: { includeSuggestions?: boolean; incluirPassagens?: boolean },
+  ): Promise<Card[]> {
     const includeSuggestions = !!options?.includeSuggestions;
     const allCards: Card[] = [];
     // `page_size` alto de propósito: o quadro precisa de TODOS os cards para
@@ -270,6 +357,8 @@ export const cardService = {
     // config/paginacao.py), então o laço continua aqui para o caso raro de
     // passar disso.
     let nextUrl: string | null = `/cards/?projeto=${projectId}&page_size=200`;
+    // Sprint fechada: o quadro mostra também quem passou por ela e seguiu (RF9).
+    if (options?.incluirPassagens) nextUrl += '&incluir_passagens=1';
     
     // Fazer requisições paginadas até obter todos os cards do projeto
     while (nextUrl) {
@@ -406,6 +495,12 @@ export const cardService = {
 
   async getById(id: string): Promise<Card> {
     const response = await api.get(`/cards/${id}/`);
+    return response.data;
+  },
+
+  /** As sprints por onde o card passou; vazio se nunca saiu da atual. */
+  async historicoSprints(id: string | number): Promise<PassagemDeSprint[]> {
+    const response = await api.get(`/cards/${id}/historico-sprints/`);
     return response.data;
   },
 

@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Feriado, UserNotificationPreference, UserNote, UserNoteItem, CardPin
+from .models import CardMudanca, Feriado, UserNotificationPreference, UserNote, UserNoteItem, CardPin
 
 
 class UserNoteItemInline(admin.TabularInline):
@@ -59,3 +59,20 @@ class FeriadoAdmin(admin.ModelAdmin):
     search_fields = ('nome', 'observacao')
     ordering = ('-data',)
     date_hierarchy = 'data'
+
+
+@admin.register(CardMudanca)
+class CardMudancaAdmin(admin.ModelAdmin):
+    """Só leitura: o log é imutável (nem o admin escreve nele)."""
+    list_display = ('criado_em', 'card_nome', 'campo_rotulo', 'usuario_nome', 'acao')
+    list_filter = ('acao', 'campo')
+    search_fields = ('card_nome', 'usuario_nome', 'valor_novo')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

@@ -43,6 +43,10 @@ O Celery em desenvolvimento exige `--pool=solo` no Windows: o pool padrão depen
 
 > **O worker do Celery não recarrega sozinho.** Diferente do `runserver`, ele carrega o código das tarefas uma vez e segura. Mexeu numa task ou num gerador de relatório: reinicie, senão você testa a versão antiga sem perceber.
 
+> **O Redis não é publicado pelo `docker-compose.yml`** (em produção ele é interno, de propósito). O Celery de dev conecta em `127.0.0.1:6379`; sem ela ele recebe "conexão recusada". Para desenvolver, crie um `docker-compose.override.yml` local, **fora do git** (está no `.gitignore`), com `redis: { ports: ["127.0.0.1:6379:6379"] }`. Sem Redis alcançável o `runserver` sobe normalmente, mas as tarefas agendadas não rodam.
+
+> **`kombu` não está fixado no `requirements.txt`.** Num `pip install` do zero ele vem na versão mais nova, que exige `redis-py` ≥ 6.1, e o worker morre com `VersionMismatch: Redis transport requires redis-py versions 6.1.0 or later`. Contorno em dev: `pip install "kombu==5.3.7"` (compatível com `celery==5.3.4` e `redis==5.0.1`). A correção definitiva é fixar a versão no arquivo — ver as dívidas na Arquitetura (§12).
+
 ### Sincronizar o banco de dev com produção
 
 ```bash
@@ -138,7 +142,7 @@ O aplicativo é um PWA com service worker. Uma máquina pode ficar com metade da
 
 ### O banco não sobe depois de reiniciar a VPS
 
-**`db` e `redis` não têm `restart:` no compose.** O backend sobe (tem `unless-stopped`) e fica sem banco.
+**Desde 19/10/2026 `db` e `redis` têm `restart: unless-stopped` no compose** (commit `6048142`), então este quadro não deve se repetir num reinício normal. O procedimento abaixo continua valendo para o caso em que os dois containers tenham sido parados à mão (`docker stop`, ou `docker compose down`): `unless-stopped` **não** os religa depois de uma parada explícita.
 
 **O sintoma no `docker ps`**, medido na ocorrência de 19/10/2026: os containers `db` e `redis` **não aparecem na lista** (estão parados, e `docker ps` sem `-a` só mostra os de pé), e `backend` e `celery-worker` ficam em `Restarting`. O `celery-beat` pode aparecer `Up (unhealthy)` — ele sobe mas não funciona sem o Redis.
 
@@ -154,7 +158,6 @@ Ou, da pasta do compose:
 docker compose up -d db redis
 ```
 
-Vale corrigir no compose — está nas dívidas.
 
 ## 6. Procedimentos comuns
 
@@ -165,6 +168,26 @@ cd backend && DOTENV_OVERRIDE=false DB_NAME=test_alvo python manage.py test apps
 ```
 
 **Use um `DB_NAME` próprio** por execução: sem isso, duas execuções paralelas se derrubam. E cuidado com `--keepdb` depois de uma suíte que use `TransactionTestCase` — ela limpa o seed das migrações com `TRUNCATE`, e o erro aparece numa suíte diferente da que o causou.
+
+### Publicar as mudanças do PRD de dez/2026 (versão 3.0.0, ainda não feito)
+
+Há migrações que alteram dados existentes (avisos antigos marcados como lidos, grupos do Geek Day unidos, projetos renomeados, criados e com donos). **Faça backup do banco antes.**
+
+1. Backup do banco de produção.
+2. Publicar e aplicar as migrações. A carga dos donos cria os projetos que faltam **só se houver exatamente uma sprint em andamento**; publique com a sprint aberta.
+3. Reiniciar o worker e o beat do Celery (avisos de prazo e listas do Portal).
+4. Montar o histórico de sprints (abaixo).
+5. Avisar o time: card novo exige Solicitante, Contato, Prioridade, Área e Tipo.
+
+### Montar o histórico de sprints dos cards antigos
+
+```bash
+# sem --aplicar só simula e mostra os números
+python manage.py reconstruir_historico_sprints --revisao pares.csv
+python manage.py reconstruir_historico_sprints --revisao pares.csv --aplicar
+```
+
+O CSV traz os pares confirmados à mão (`anterior_card`, `seguinte_card` e `MESMO_CARD`; só entram os marcados com "sim"). **Tem dados reais: leve ao servidor por fora do git e apague depois.** O comando recusa um par que contradiga uma ligação comprovada e não sobrescreve sem `--refazer`; as linhas gravadas pela própria virada nunca são apagadas.
 
 ### Feriados: não há mais o que sincronizar
 
@@ -217,7 +240,7 @@ git show v2.6.10:VERSION
 - **Não há alerta automático de nada.** Nem erro, nem indisponibilidade, nem falha de tarefa. O que se sabe vem do log e de quem usa. O único e-mail automático do ecossistema é o do cron de backup.
 - **O deploy não tem verificação de saúde**: imagem quebrada vai ao ar.
 - **Não há teste no pipeline** — nem backend, nem frontend.
-- **O frontend testa só lógica pura** (`vitest`, 61 testes em `lib/`). **Nenhuma tela é testada**, então regressão de interface aparece em produção — e o pipeline não roda teste algum, de qualquer forma.
+- **O frontend testa só lógica pura** (`vitest`, 63 testes em `lib/`, `npm test`). **Nenhuma tela é testada**, então regressão de interface aparece em produção — e o pipeline não roda teste algum, de qualquer forma.
 - **Segredos estão no repositório**, e o deploy sobrescreve o `.env` da VPS com o do git a cada execução.
 - **O script que sincroniza o banco de dev não está versionado** (está no `.gitignore`), apesar de o atalho que o chama afirmar o contrário. Num clone novo, ele quebra na hora.
 

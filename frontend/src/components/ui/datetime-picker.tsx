@@ -210,6 +210,21 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
       }
     }, [isOpen, value]);
 
+    // MEXER NA HORA, COM O CAMPO VAZIO, ESCOLHE O DIA DE HOJE.
+    //
+    // Abrir o diálogo com o campo vazio deixa a grade SEM dia selecionado de
+    // propósito (ver o efeito acima e o comentário de `handleConfirm`): o botão
+    // Confirmar só vale quando há um dia escolhido, para nunca gravar uma data que
+    // a grade não mostrava. Mas "hoje" aparece destacado em verde, e quem só ajusta
+    // a hora entende que é o dia de hoje que está valendo — e o Confirmar seguia
+    // desabilitado até ele clicar também no dia. Ajustar a hora é uma ação
+    // explícita, então ela basta: o dia de hoje passa a ficar selecionado (roxo, na
+    // grade) e o que aparece é exatamente o que será gravado.
+    const alterarHora = (nova: { hours: number; minutes: number }) => {
+      setSelectedTime(nova);
+      if (!selectedDate) setSelectedDate(new Date());
+    };
+
     const handleConfirm = () => {
       // SEM DIA ESCOLHIDO, NÃO SE GRAVA NADA.
       //
@@ -422,7 +437,7 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
             readOnly
             placeholder={somenteData ? 'Clique para selecionar a data' : 'Clique para selecionar data e hora'}
             className={cn(
-              'flex h-[42px] w-full rounded-[10px] border border-[var(--color-input)] bg-[var(--color-card)] px-[14px] pr-[80px] py-[8px] text-sm shadow-sm ring-offset-[var(--color-background)] transition-[box-shadow,border-color]',
+              'flex h-[42px] w-full rounded-[10px] border border-[var(--color-input)] bg-[var(--color-card)] px-[14px] pr-[40px] py-[8px] text-sm shadow-sm ring-offset-[var(--color-background)] transition-[box-shadow,border-color]',
               'placeholder:text-[var(--color-muted-foreground)]',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-background)]',
               'hover:border-[var(--color-muted-foreground)]/35',
@@ -451,15 +466,15 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
 
         <Dialog open={isOpen} onOpenChange={setIsOpen}>
           <DialogContent
-            className="flex max-h-[min(90dvh,640px)] max-w-[min(100vw-24px,520px)] flex-col gap-0 overflow-hidden rounded-[12px] border border-[var(--color-border)] bg-[var(--color-popover)] p-0 text-[var(--color-popover-foreground)] shadow-lg"
+            className="flex max-h-[min(calc(100dvh-16px),640px)] max-w-[min(100vw-24px,520px)] flex-col gap-0 overflow-hidden rounded-[12px] border border-[var(--color-border)] bg-[var(--color-popover)] p-0 text-[var(--color-popover-foreground)] shadow-lg"
             onClose={() => setIsOpen(false)}
           >
-            <DialogHeader className="shrink-0 border-b border-[var(--color-border)] bg-[var(--color-muted)]/25 px-5 py-3 sm:px-6 sm:py-4">
+            <DialogHeader className="shrink-0 border-b border-[var(--color-border)] bg-[var(--color-muted)]/25 px-5 py-3 sm:px-6 sm:py-3">
               <DialogTitle className="text-base font-semibold">{tituloDoDialogo}</DialogTitle>
             </DialogHeader>
 
-            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-4 [-webkit-overflow-scrolling:touch] sm:px-6">
-              <div className="space-y-4 pb-1">
+            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-3 [-webkit-overflow-scrolling:touch] sm:px-6">
+              <div className="space-y-3">
                 {/* Calendário */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
@@ -534,13 +549,16 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
                   </div>
 
                   {/* A GRADE MOSTRA O QUE O MODO PEDIR: dias, meses ou anos.
-                      A ALTURA MÍNIMA É O QUE SEGURA A CAIXA NO LUGAR. Sem ela
+                      A ALTURA MÍNIMA É O QUE SEGURA A CAIXA NO LUGAR (e é calculada para
+                      que o painel inteiro caiba sem rolagem numa janela de ~600 px, que
+                      é o que sobra com o inspetor do navegador aberto: 24 px do cabeçalho
+                      da semana + 6 linhas de 28 px + os espaços entre elas). Sem ela
                       os painéis têm alturas diferentes — a grade de dias tem
                       cabeçalho de semana e 5 ou 6 linhas; meses e anos têm 4 —
                       e o diálogo encolhia visivelmente ao trocar de painel, o
                       que parece que outra coisa abriu. O valor cobre a grade de
                       dias de 6 linhas, que é a mais alta das três. */}
-                  <div className="min-h-[218px] sm:min-h-[266px]">
+                  <div className="min-h-[218px] sm:min-h-[220px]">
                   {modo === 'dias' && (
                     <div className="grid grid-cols-7 gap-0.5 sm:gap-1">
                       {weekDays.map((day) => (
@@ -558,7 +576,7 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
                           onClick={() => day !== null && handleDayClick(day)}
                           disabled={day === null}
                           className={cn(
-                            'h-7 w-7 rounded-[6px] text-xs transition-colors sm:h-8 sm:w-8 sm:rounded-[8px] sm:text-sm',
+                            'h-7 w-7 rounded-[6px] text-xs transition-colors sm:h-7 sm:w-8 sm:rounded-[8px] sm:text-sm',
                             day === null && 'cursor-default',
                             day !== null && 'hover:bg-[var(--color-accent)]',
                             isSelected(day, currentMonth) &&
@@ -700,7 +718,7 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
 
                 {/* Seletor de Hora — some quando só a data importa. */}
                 {!somenteData && (
-                <div className="rounded-[10px] border border-[var(--color-border)] bg-[var(--color-muted)]/20 p-3 dark:bg-[var(--color-muted)]/15 sm:p-4">
+                <div className="rounded-[10px] border border-[var(--color-border)] bg-[var(--color-muted)]/20 p-3 dark:bg-[var(--color-muted)]/15 sm:p-3">
                   <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--color-foreground)]">
                     <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)] sm:h-4 sm:w-4" aria-hidden />
                     Hora
@@ -716,7 +734,7 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
                           size="sm"
                           onClick={() => {
                             const newHours = selectedTime.hours > 0 ? selectedTime.hours - 1 : 23;
-                            setSelectedTime({ ...selectedTime, hours: newHours });
+                            alterarHora({ ...selectedTime, hours: newHours });
                           }}
                           className="h-7 w-7 shrink-0 p-0 sm:h-8 sm:w-8"
                         >
@@ -729,7 +747,7 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
                           value={selectedTime.hours}
                           onChange={(e) => {
                             const hours = Math.max(0, Math.min(23, parseInt(e.target.value) || 0));
-                            setSelectedTime({ ...selectedTime, hours });
+                            alterarHora({ ...selectedTime, hours });
                           }}
                           className="h-8 min-w-0 flex-1 rounded-[8px] border border-[var(--color-input)] bg-[var(--color-background)] px-1 text-center text-xs font-medium tabular-nums text-[var(--color-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:h-9 sm:px-2 sm:text-sm"
                         />
@@ -738,7 +756,7 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
                           size="sm"
                           onClick={() => {
                             const newHours = selectedTime.hours < 23 ? selectedTime.hours + 1 : 0;
-                            setSelectedTime({ ...selectedTime, hours: newHours });
+                            alterarHora({ ...selectedTime, hours: newHours });
                           }}
                           className="h-7 w-7 shrink-0 p-0 sm:h-8 sm:w-8"
                         >
@@ -762,7 +780,7 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
                           size="sm"
                           onClick={() => {
                             const newMinutes = selectedTime.minutes > 0 ? selectedTime.minutes - 1 : 59;
-                            setSelectedTime({ ...selectedTime, minutes: newMinutes });
+                            alterarHora({ ...selectedTime, minutes: newMinutes });
                           }}
                           className="h-7 w-7 shrink-0 p-0 sm:h-8 sm:w-8"
                         >
@@ -775,7 +793,7 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
                           value={selectedTime.minutes}
                           onChange={(e) => {
                             const minutes = Math.max(0, Math.min(59, parseInt(e.target.value) || 0));
-                            setSelectedTime({ ...selectedTime, minutes });
+                            alterarHora({ ...selectedTime, minutes });
                           }}
                           className="h-8 min-w-0 flex-1 rounded-[8px] border border-[var(--color-input)] bg-[var(--color-background)] px-1 text-center text-xs font-medium tabular-nums text-[var(--color-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:h-9 sm:px-2 sm:text-sm"
                         />
@@ -784,7 +802,7 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
                           size="sm"
                           onClick={() => {
                             const newMinutes = selectedTime.minutes < 59 ? selectedTime.minutes + 1 : 0;
-                            setSelectedTime({ ...selectedTime, minutes: newMinutes });
+                            alterarHora({ ...selectedTime, minutes: newMinutes });
                           }}
                           className="h-7 w-7 shrink-0 p-0 sm:h-8 sm:w-8"
                         >
@@ -797,7 +815,7 @@ const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
                 )}
 
                 {/* Botões de ação */}
-                <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3 sm:gap-3 sm:pt-4">
+                <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3 sm:gap-3 sm:pt-3">
                   <Button
                     variant="outline"
                     onClick={handleClear}

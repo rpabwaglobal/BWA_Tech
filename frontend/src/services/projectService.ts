@@ -1,5 +1,16 @@
 import api, { fetchAllPaginated } from './api';
 
+/** Um projeto na tela de Pessoas: um item por NOME (não por sprint). */
+export type ProjetoComDonos = {
+  /** Linha da sprint mais recente; é com ela que se chama `definirDonos`. */
+  project_id: number;
+  nome: string;
+  dono: number | null;
+  dono_name: string | null;
+  segundo_dono: number | null;
+  segundo_dono_name: string | null;
+};
+
 export type Project = {
   /** PK do projeto. Tipado como string para uso em URLs/keys — o backend
    * armazena como inteiro (AutoField); o JS coerce via stringificação. */
@@ -117,10 +128,37 @@ export const projectService = {
     return fetchAllPaginated<Project>('/projects/');
   },
 
-  /** Projetos de uma sprint (todas as páginas; mais eficiente que getAll + filtrar). */
+  /**
+   * Projetos de uma sprint (todas as páginas; mais eficiente que getAll + filtrar).
+   *
+   * `page_size=200` é o teto negociável de `PaginacaoPadrao`: sem ele a página
+   * é de 20 e uma sprint com mais projetos que isso vira idas SEQUENCIAIS ao
+   * servidor (~1,2 s cada em produção), uma esperando a outra.
+   */
   async getBySprint(sprintId: string): Promise<Project[]> {
     const id = encodeURIComponent(String(sprintId));
-    return fetchAllPaginated<Project>(`/projects/?sprint=${id}`);
+    return fetchAllPaginated<Project>(`/projects/?sprint=${id}&page_size=200`);
+  },
+
+  /** Dono e Segundo dono de cada projeto (RF13), um item por nome. */
+  async getDonos(): Promise<ProjetoComDonos[]> {
+    // Sem `Cache-Control: no-cache` no pedido, de propósito: a resposta não traz
+    // cabeçalho de cache (nada a contornar) e, em dev, o front (5173) e a API (8000)
+    // são origens diferentes, onde o CORS não libera esse cabeçalho e o navegador
+    // derruba a chamada inteira, em silêncio.
+    const response = await api.get('/projects/donos/');
+    return response.data;
+  },
+
+  /**
+   * Define Dono e/ou Segundo dono. O que não for enviado fica como está; `null`
+   * limpa. Exige a permissão `manage_donos_projeto` (o servidor confere).
+   */
+  async definirDonos(
+    projectId: number,
+    donos: { dono?: number | null; segundo_dono?: number | null },
+  ): Promise<void> {
+    await api.patch(`/projects/${projectId}/definir-donos/`, donos);
   },
 
   async getById(id: string): Promise<Project> {
@@ -215,9 +253,12 @@ export const projectService = {
     projectId: string,
     stageKey: string,
     moveToKey?: string,
+    // Obrigatório quando o destino é Inviabilizado: um motivo único para o lote.
+    motivoInviabilizacao?: string,
   ): Promise<any> {
     const payload: any = { stage_key: stageKey };
     if (moveToKey) payload.move_to_key = moveToKey;
+    if (motivoInviabilizacao) payload.motivo_inviabilizacao = motivoInviabilizacao;
     const response = await api.post(`/projects/${projectId}/kanban-config/remove/`, payload);
     return response.data;
   },
@@ -226,10 +267,12 @@ export const projectService = {
     projectId: string,
     fromStageKey: string,
     toStageKey: string,
+    motivoInviabilizacao?: string,
   ): Promise<any> {
     const response = await api.post(`/projects/${projectId}/kanban-config/move-cards/`, {
       from_stage_key: fromStageKey,
       to_stage_key: toStageKey,
+      ...(motivoInviabilizacao ? { motivo_inviabilizacao: motivoInviabilizacao } : {}),
     });
     return response.data;
   },

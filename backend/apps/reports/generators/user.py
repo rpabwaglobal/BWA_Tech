@@ -45,7 +45,7 @@ class Report(BaseReport):
         period_end = fim_do_periodo(self.filters.get('period_end'))
 
         qs = (
-            self.cards_visiveis().select_related('projeto', 'projeto__sprint')
+            self.cards_visiveis().select_related('projeto', 'sprint')
             .filter(
                 responsavel=target,
                 projeto__arquivado=False,

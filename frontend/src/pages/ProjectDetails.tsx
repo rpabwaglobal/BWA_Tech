@@ -9,10 +9,10 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { DateTimePicker } from '@/components/ui/datetime-picker';
 import { RequestDueDateChangeModal } from '@/components/RequestDueDateChangeModal';
 import { RequestCardReopenModal } from '@/components/RequestCardReopenModal';
-import { Textarea } from '@/components/ui/textarea';
 import { UserSelect } from '@/components/ui/user-select';
 import { FilterSelect } from '@/components/ui/filter-select';
 import {
@@ -60,7 +60,14 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { projectService } from '@/services/projectService';
-import { cardService, CARD_AREAS, CARD_TYPES, CARD_PRIORITIES } from '@/services/cardService';
+import {
+  cardService, CARD_AREAS, CARD_TYPES, CARD_PRIORITIES,
+  CARD_AREAS_ATUAIS, CARD_AREAS_ANTIGAS, CARD_TYPES_ATUAIS, CARD_TYPES_ANTIGOS,
+  CARD_PRIORITIES_ATUAIS, CARD_PRIORITIES_ANTIGAS, opcoesDoCampo, ehOpcaoAtual,
+} from '@/services/cardService';
+import { CamposNovosCard } from '@/components/CamposNovosCard';
+import { DescricaoDoCard } from '@/components/DescricaoDoCard';
+import { CAMPOS_NOVOS_VAZIOS } from '@/lib/camposNovos';
 import type { CardLink } from '@/services/cardService';
 import { sprintService } from '@/services/sprintService';
 import { kanbanStageService } from '@/services/kanbanStageService';
@@ -109,6 +116,9 @@ import { formatDate, formatDateTime, isCardAtrasado, calcularDiasTotais, calcula
 import { ATRASADO_STATUS_BADGE } from '@/lib/dueDateBadgeClasses';
 import { sprintFimDiaParaCalendario, sprintInicioDiaParaCalendario } from '@/lib/sprintFechamento';
 import { CardLogsModal } from '@/components/CardLogsModal';
+import { HistoricoSprints } from '@/components/HistoricoSprints';
+import { VerCardModal } from '@/components/VerCardModal';
+import { SituacaoDoPrazo } from '@/components/SituacaoDoPrazo';
 import { PendenciaModal } from '@/components/PendenciaModal';
 import { CompartilharSetoresDialog } from '@/components/CompartilharSetoresDialog';
 import { ConclusaoModal } from '@/components/ConclusaoModal';
@@ -718,6 +728,11 @@ function KanbanCard({
             {card.nome}
           </span>
         </div>
+        {card.seguiu_para && (
+          <Badge variant="outline" className="shrink-0 text-[10px]">
+            → {card.seguiu_para}
+          </Badge>
+        )}
         {(canDelete || canPin) && (
           <div className="flex gap-[2px] opacity-0 group-hover:opacity-100 transition-opacity">
             {canPin && (
@@ -977,7 +992,7 @@ export default function ProjectDetails() {
     refetchAgendadoRef.current = window.setTimeout(() => {
       refetchAgendadoRef.current = null;
       void cardService
-        .getByProject(id)
+        .getByProject(id, { incluirPassagens: true })
         .then((frescos) => setCards(frescos))
         .catch(() => {
           // Silêncio proposital: a lista que está na tela continua válida, e um
@@ -1026,7 +1041,12 @@ export default function ProjectDetails() {
   } | null>(null);
   const [removeStageMoveToKey, setRemoveStageMoveToKey] = useState<string>('');
   const [removeStageMoveDialogOpen, setRemoveStageMoveDialogOpen] = useState(false);
+  // Motivo ÚNICO do lote, pedido quando o destino do "mover e remover" é Inviabilizado.
+  const [removeStageMotivo, setRemoveStageMotivo] = useState('');
+  const [removeStageErro, setRemoveStageErro] = useState('');
   const [activeCard, setActiveCard] = useState<CardType | null>(null);
+  // Card que já saiu desta sprint: abre só para leitura, como saiu (RF9).
+  const [retrato, setRetrato] = useState<CardType | null>(null);
   
   // Card dialog state
   /** Evita aplicar estado de aberturas concorrentes (clique + useEffect do deep link). */
@@ -1067,6 +1087,11 @@ export default function ProjectDetails() {
   const [pendenciaCardId, setPendenciaCardId] = useState<string | null>(null);
   const [pendenciaCardName, setPendenciaCardName] = useState('');
   const [pendenciaNewStatus, setPendenciaNewStatus] = useState<string | null>(null);
+  // Ida para Inviabilizado pelo arraste: pede o motivo (PRD RF1), que vai para o log.
+  const [inviabCardId, setInviabCardId] = useState<string | null>(null);
+  const [inviabCardName, setInviabCardName] = useState('');
+  // Mesmo pedido, quando o status é trocado no formulário de edição do card.
+  const [motivoInviab, setMotivoInviab] = useState('');
   const [conclusaoModalOpen, setConclusaoModalOpen] = useState(false);
   const [conclusaoCardId, setConclusaoCardId] = useState<string | null>(null);
   const [conclusaoCardName, setConclusaoCardName] = useState<string | null>(null);
@@ -1078,13 +1103,17 @@ export default function ProjectDetails() {
     script_url: '',
     area: '',
     tipo: 'feature',
-    prioridade: 'media',
+    // Sem padrão: 'media' é opção ANTIGA e o card novo precisa escolher uma das atuais.
+    prioridade: '',
     status: 'a_desenvolver',
     responsavel: '',
     data_inicio: '',
     data_fim: '',
     gerar_formulario_feedback: false,
+    ...CAMPOS_NOVOS_VAZIOS,
   });
+  // Erros por campo devolvidos pelo backend nos campos novos do RF1.
+  const [errosCamposNovos, setErrosCamposNovos] = useState<Record<string, string>>({});
   const [cardLinks, setCardLinks] = useState<CardLink[]>([]);
   const [newLinkUrl, setNewLinkUrl] = useState('');
   const [newLinkLabel, setNewLinkLabel] = useState('');
@@ -1243,7 +1272,7 @@ export default function ProjectDetails() {
     try {
       const [projectData, cardsData, usersData, kanbanConfigData] = await Promise.all([
         projectService.getById(id),
-        cardService.getByProject(id),
+        cardService.getByProject(id, { incluirPassagens: true }),
         userService.getAll(),
         projectService.getKanbanConfig(id).catch(() => null),
       ]);
@@ -1460,6 +1489,9 @@ export default function ProjectDetails() {
   // Validar se card tem todos os dados obrigatórios para etapas que exigem dados
   const validateCardRequiredData = (
     card: CardType,
+    // A etapa de DESTINO. Ao arrastar, `card.status` ainda é o de origem, e a regra
+    // dos campos novos depende de onde o card vai parar.
+    statusAlvo: string = card.status,
   ): { valid: boolean; missing: string[]; campos: CampoObrigatorio[] } => {
     const missing: string[] = [];
     // `campos` guarda a IDENTIDADE do campo, e não o texto. `missing` é frase
@@ -1476,8 +1508,33 @@ export default function ProjectDetails() {
       campos.push('data_inicio');
     }
     if (!card.data_fim) {
-      missing.push('data de entrega');
+      missing.push('prazo de entrega');
       campos.push('data_fim');
+    }
+
+    // Campos novos do RF1. Valor ANTIGO (ex.: "Absoluta") conta como pendência:
+    // quem trabalha o card escolhe uma das opções atuais.
+    if (exigeCamposNovos(statusAlvo, false)) {
+      if (!ehOpcaoAtual(CARD_PRIORITIES_ATUAIS, card.prioridade)) {
+        missing.push('prioridade');
+        campos.push('prioridade');
+      }
+      if (!ehOpcaoAtual(CARD_AREAS_ATUAIS, card.area)) {
+        missing.push('área');
+        campos.push('area');
+      }
+      if (!ehOpcaoAtual(CARD_TYPES_ATUAIS, card.tipo)) {
+        missing.push('tipo');
+        campos.push('tipo');
+      }
+      if (!card.solicitante_id) {
+        missing.push('solicitante');
+        campos.push('solicitante');
+      }
+      if (!card.contato_id) {
+        missing.push('contato');
+        campos.push('contato');
+      }
     }
 
     return {
@@ -1490,6 +1547,17 @@ export default function ProjectDetails() {
   // Verificar se uma etapa exige dados obrigatórios
   const requiresRequiredData = (stageId: string): boolean => {
     return stages.find((s) => s.id === stageId)?.requires_required_data ?? false;
+  };
+
+  // RF1 (PRD dez/2026): quando os campos novos do card são obrigatórios. ESPELHA
+  // `projects/campos_novos.py`, que é quem faz valer: card NOVO exige sempre; card
+  // existente só numa etapa de trabalho (exige dados e não é terminal); projeto de
+  // sistema é isento. Aqui só se desenha o asterisco — a recusa vem do backend.
+  const exigeCamposNovos = (status: string, criando: boolean): boolean => {
+    if (project?.is_system) return false;
+    if (criando) return true;
+    const etapa = stages.find((s) => s.id === status);
+    return !!etapa?.requires_required_data && !etapa?.is_terminal;
   };
 
   // Função para criar log de card
@@ -1606,7 +1674,7 @@ export default function ProjectDetails() {
     if (oldDataFim !== newDataFim) {
       const oldDataFimStr = oldDataFim ? formatDateTime(oldDataFim) : 'Não definida';
       const newDataFimStr = newDataFim ? formatDateTime(newDataFim) : 'Não definida';
-      changes.push(`Data de entrega: "${oldDataFimStr}" → "${newDataFimStr}"`);
+      changes.push(`Prazo de entrega: "${oldDataFimStr}" → "${newDataFimStr}"`);
     }
     
     return changes;
@@ -1707,6 +1775,14 @@ export default function ProjectDetails() {
       return;
     }
 
+    // Inviabilizar exige o motivo: o card NÃO sai da coluna até o diálogo confirmar
+    // (o backend também recusa a ida sem motivo).
+    if (newStageId === 'inviabilizado') {
+      setInviabCardId(cardId);
+      setInviabCardName(card.nome);
+      return;
+    }
+
     // Se está mudando para "parado_pendencias", abrir modal de pendências
     if (newStageId === 'parado_pendencias') {
       setPendenciaCardId(cardId);
@@ -1719,7 +1795,7 @@ export default function ProjectDetails() {
     // Se está mudando para "finalizado", validar dados obrigatórios primeiro
     if (newStageId === 'finalizado') {
       // Validar se card tem todos os dados obrigatórios
-      const validation = validateCardRequiredData(card);
+      const validation = validateCardRequiredData(card, newStageId);
       if (!validation.valid) {
         // Armazenar o movimento pendente para completar após salvar
         setPendingStatusChange({ cardId: cardId, newStatus: newStageId });
@@ -1782,7 +1858,7 @@ export default function ProjectDetails() {
         ? { ...card, data_inicio: autoDataInicio }
         : card;
 
-      const validation = validateCardRequiredData(cardParaValidar);
+      const validation = validateCardRequiredData(cardParaValidar, newStageId);
       if (!validation.valid) {
         // Armazenar o movimento pendente para completar após salvar
         setPendingStatusChange({ cardId: cardId, newStatus: newStageId });
@@ -1957,6 +2033,50 @@ export default function ProjectDetails() {
     }
   };
 
+  const fecharInviabilizacao = () => {
+    setInviabCardId(null);
+    setInviabCardName('');
+  };
+
+  const handleInviabilizacaoConfirm = async (motivo: string) => {
+    if (!inviabCardId) return;
+    const card = cards.find((c) => c.id.toString() === inviabCardId);
+    if (!card) return;
+    const oldStageId = card.status;
+
+    // O servidor valida ANTES de o card mudar (motivo vazio, ou campo recusado): só
+    // depois da resposta o card muda de coluna — o contrário seria mover e voltar.
+    try {
+      await cardService.update(card.id, { status: 'inviabilizado', motivo_inviabilizacao: motivo });
+      const userName = user?.first_name || user?.username || 'Usuário';
+      await createCardLog(
+        card.id,
+        'movimentado',
+        `${getMovementMessage(oldStageId, 'inviabilizado', userName)}\n\nMotivo da inviabilização: ${motivo}`,
+      );
+      setCards((prev) =>
+        prev.map((c) => (c.id.toString() === inviabCardId ? { ...c, status: 'inviabilizado' } : c)),
+      );
+      assentarCard(card.id);
+      fecharInviabilizacao();
+      loadData();
+    } catch (error) {
+      console.error('Erro ao inviabilizar card:', error);
+      const dados = (error as { response?: { data?: Record<string, unknown> } })?.response?.data;
+      const primeiro = dados && typeof dados === 'object' ? Object.values(dados)[0] : null;
+      // Relança com a mensagem do servidor: o diálogo a mostra no próprio formulário.
+      throw Object.assign(new Error('inviabilizar'), {
+        response: {
+          data: {
+            detail: Array.isArray(primeiro) && primeiro.length
+              ? String(primeiro[0])
+              : 'Não foi possível inviabilizar o card.',
+          },
+        },
+      });
+    }
+  };
+
   const handlePendenciaConfirm = async (motivo: string) => {
     if (!pendenciaCardId || !pendenciaNewStatus) return;
 
@@ -1996,6 +2116,22 @@ export default function ProjectDetails() {
       loadData();
     } catch (error) {
       console.error('Erro ao atualizar card:', error);
+      // RF1: um card antigo (sem Solicitante, Contato etc.) é recusado ao entrar em
+      // "Parado por Pendências". Sem este aviso o card só voltava para a coluna de
+      // origem, sem a pessoa saber por quê.
+      const dados = (error as { response?: { data?: unknown } })?.response?.data;
+      let motivoRecusa = 'Não foi possível mover o card para "Parado por Pendências".';
+      if (dados && typeof dados === 'object') {
+        const primeiro = Object.values(dados as Record<string, unknown>)[0];
+        if (Array.isArray(primeiro) && primeiro.length) {
+          motivoRecusa = `${motivoRecusa}\n\n${String(primeiro[0])}\n\nAbra o card, preencha os campos que faltam e tente de novo.`;
+        }
+      }
+      setPendenciaModalOpen(false);
+      setPendenciaCardId(null);
+      setPendenciaNewStatus(null);
+      setAlertMessage(motivoRecusa);
+      setAlertDialogOpen(true);
       loadData();
     }
   };
@@ -2005,6 +2141,12 @@ export default function ProjectDetails() {
     options?: { skipUrlSync?: boolean; overrideStatus?: string; overrideDataInicio?: string },
   ) => {
     const projectKey = String(id || card.projeto || project?.id || '').trim();
+
+    // O formulário buscaria o card de hoje e deixaria editá-lo daqui.
+    if (card.seguiu_para) {
+      setRetrato(card);
+      return;
+    }
 
     if (editingCard?.id === card.id && cardDialogOpen) {
       if (!options?.skipUrlSync && projectKey) {
@@ -2052,19 +2194,28 @@ export default function ProjectDetails() {
         dataInicio = `${year}-${month}-${day}T${hours}:${minutes}`;
       }
 
+      setMotivoInviab('');
       setCardFormData({
         nome: fullCard.nome,
         descricao: fullCard.descricao || '',
         script_url: fullCard.script_url || '',
-        area: fullCard.area || 'backend',
+        area: fullCard.area || '',
         tipo: fullCard.tipo || 'feature',
-        prioridade: fullCard.prioridade || 'media',
+        prioridade: fullCard.prioridade || '',
         status: targetStatus,
         responsavel: fullCard.responsavel || '',
         data_inicio: dataInicio,
         data_fim: fullCard.data_fim || '',
         gerar_formulario_feedback: !!fullCard.gerar_formulario_feedback,
+        solicitante_id: fullCard.solicitante_id || '',
+        contato_id: fullCard.contato_id || '',
+        contato_nome: fullCard.contato_nome || '',
+        contato_setor: fullCard.contato_setor || '',
+        data_inicio_prevista: fullCard.data_inicio_prevista || '',
+        data_fim_prevista: fullCard.data_fim_prevista || '',
+        prazo_solicitante: fullCard.prazo_solicitante || '',
       });
+      setErrosCamposNovos({});
       setCardLinks(fullCard.links ?? []);
       setNewLinkUrl('');
       setNewLinkLabel('');
@@ -2119,20 +2270,23 @@ export default function ProjectDetails() {
     }
 
     setEditingCard(null);
+    setMotivoInviab('');
     setCardFormData({
       nome: '',
       descricao: '',
       script_url: '',
       area: '',
       tipo: 'feature',
-      prioridade: 'media',
+      prioridade: '',
       status: 'a_desenvolver',
       responsavel: '',
       data_inicio: '',
       data_fim: '',
       // OPCIONAL E DESMARCADA POR PADRÃO — foi o pedido literal do usuário.
       gerar_formulario_feedback: false,
+      ...CAMPOS_NOVOS_VAZIOS,
     });
+    setErrosCamposNovos({});
     setCardLinks([]);
     setNewLinkUrl('');
     setNewLinkLabel('');
@@ -2323,18 +2477,36 @@ export default function ProjectDetails() {
     if (!id || !removeStageConflict) return;
     if (!removeStageMoveToKey) return;
 
+    // Destino Inviabilizado: o PRD exige motivo, e aqui ele vale para o lote todo.
+    const inviabilizando = removeStageMoveToKey === 'inviabilizado' && !project?.is_system;
+    if (inviabilizando && !removeStageMotivo.trim()) {
+      setRemoveStageErro('Informe o motivo da inviabilização.');
+      return;
+    }
+    setRemoveStageErro('');
+
     try {
       await projectService.removeKanbanStage(
         id,
         removeStageConflict.stageKey,
         removeStageMoveToKey,
+        inviabilizando ? removeStageMotivo.trim() : undefined,
       );
       setRemoveStageMoveDialogOpen(false);
       setRemoveStageConflict(null);
       setRemoveStageMoveToKey('');
+      setRemoveStageMotivo('');
       await refreshProjectStages();
     } catch (error) {
       console.error('Erro ao mover e remover etapa:', error);
+      // Antes a falha só ia para o console e o diálogo ficava parado, sem aviso.
+      const dados = (error as { response?: { data?: Record<string, unknown> } })?.response?.data;
+      const primeiro = dados && typeof dados === 'object' ? Object.values(dados)[0] : null;
+      setRemoveStageErro(
+        Array.isArray(primeiro) && primeiro.length
+          ? String(primeiro[0])
+          : (typeof primeiro === 'string' ? primeiro : 'Não foi possível mover e remover a etapa.'),
+      );
     }
   };
 
@@ -2363,6 +2535,16 @@ export default function ProjectDetails() {
     }
     if (editingCard && (editingCard.status === 'finalizado' || editingCard.status === 'inviabilizado')) {
       setCardFormError('Cards finalizados ou inviabilizados não podem ser editados.');
+      cardSubmitInFlightRef.current = false;
+      setCardFormLoading(false);
+      return;
+    }
+
+    // Status trocado para Inviabilizado no formulário: o motivo é obrigatório (RF1).
+    if (editingCard && cardFormData.status === 'inviabilizado'
+        && editingCard.status !== 'inviabilizado' && !project?.is_system
+        && !motivoInviab.trim()) {
+      setCardFormError('Informe o motivo da inviabilização.');
       cardSubmitInFlightRef.current = false;
       setCardFormLoading(false);
       return;
@@ -2449,6 +2631,15 @@ export default function ProjectDetails() {
         projeto: id!,
         links: cardLinks,
         gerar_formulario_feedback: cardFormData.gerar_formulario_feedback,
+        solicitante_id: cardFormData.solicitante_id,
+        contato_id: cardFormData.contato_id,
+        data_inicio_prevista: cardFormData.data_inicio_prevista || null,
+        data_fim_prevista: cardFormData.data_fim_prevista || null,
+        prazo_solicitante: cardFormData.prazo_solicitante || null,
+        ...(editingCard && cardFormData.status === 'inviabilizado'
+          && editingCard.status !== 'inviabilizado' && motivoInviab.trim()
+          ? { motivo_inviabilizacao: motivoInviab.trim() }
+          : {}),
       };
 
       if (editingCard) {
@@ -2522,6 +2713,9 @@ export default function ProjectDetails() {
           );
           // Registrar log de atualização
           const changes = detectCardChanges(editingCard, dataToSend);
+          if (dataToSend.motivo_inviabilizacao) {
+            changes.push(`Motivo da inviabilização: ${dataToSend.motivo_inviabilizacao}`);
+          }
           if (changes.length > 0) {
             await createCardLog(
               editingCard.id,
@@ -2541,7 +2735,7 @@ export default function ProjectDetails() {
       // Nessa situação, reconciliamos a lista para evitar duplicidade por novo clique.
       if (!editingCard && id) {
         try {
-          const refreshedCards = await cardService.getByProject(id);
+          const refreshedCards = await cardService.getByProject(id, { incluirPassagens: true });
           if (refreshedCards.length > previousCardsCount) {
             setCards(refreshedCards);
             closeCardDialog();
@@ -2554,6 +2748,16 @@ export default function ProjectDetails() {
 
       const errorData = err.response?.data;
       let errorMessage = 'Erro ao salvar card';
+      if (errorData && typeof errorData === 'object') {
+        // Erro de cada campo novo do RF1 aparece embaixo do próprio campo.
+        const porCampo: Record<string, string> = {};
+        for (const campo of ['prioridade', 'area', 'tipo', 'solicitante_id', 'contato_id',
+          'data_inicio_prevista', 'data_fim_prevista', 'prazo_solicitante']) {
+          const v = (errorData as Record<string, unknown>)[campo];
+          if (Array.isArray(v) && v.length) porCampo[campo] = String(v[0]);
+        }
+        setErrosCamposNovos(porCampo);
+      }
       if (errorData) {
         if (typeof errorData === 'string') {
           errorMessage = errorData;
@@ -3267,17 +3471,13 @@ export default function ProjectDetails() {
               />
             </div>
 
-            <div className="space-y-[8px]">
-              <Label htmlFor="card-descricao">Descrição / Instruções</Label>
-              <Textarea
-                id="card-descricao"
-                placeholder="Descreva o card, instruções detalhadas, requisitos, etc..."
-                value={cardFormData.descricao}
-                onChange={(e) => setCardFormData({ ...cardFormData, descricao: e.target.value })}
-                rows={4}
-                disabled={!!(editingCard && (editingCard.status === 'finalizado' || editingCard.status === 'inviabilizado')) || sprintIsFinished}
-              />
-            </div>
+            <DescricaoDoCard
+              id="card-descricao"
+              placeholder="Descreva o card, instruções detalhadas, requisitos, etc..."
+              value={cardFormData.descricao}
+              onChange={(valor) => setCardFormData((prev) => ({ ...prev, descricao: valor }))}
+              disabled={!!(editingCard && (editingCard.status === 'finalizado' || editingCard.status === 'inviabilizado')) || sprintIsFinished}
+            />
 
             {/* ── Links do Card ─────────────────────────────────── */}
             <div className="space-y-[12px] rounded-lg border border-[var(--color-border)] p-[12px]">
@@ -3482,10 +3682,10 @@ export default function ProjectDetails() {
               <div className="space-y-[8px]">
                 <Label htmlFor="card-area">
                   Área
-                  <RequiredMark missing={!cardFormData.area} />
+                  <RequiredMark missing={exigeCamposNovos(cardFormData.status, !editingCard) ? !ehOpcaoAtual(CARD_AREAS_ATUAIS, cardFormData.area) : !cardFormData.area} />
                 </Label>
                 <FilterSelect
-                  options={CARD_AREAS.map((a) => ({ value: a.value, label: a.label }))}
+                  options={opcoesDoCampo(CARD_AREAS_ATUAIS, CARD_AREAS_ANTIGAS, cardFormData.area)}
                   value={cardFormData.area || ''}
                   onChange={(v) => setCardFormData({ ...cardFormData, area: v })}
                   placeholder="Selecionar área"
@@ -3498,10 +3698,10 @@ export default function ProjectDetails() {
               <div className="space-y-[8px]">
                 <Label htmlFor="card-tipo">
                   Tipo
-                  <RequiredMark missing={!cardFormData.tipo} />
+                  <RequiredMark missing={exigeCamposNovos(cardFormData.status, !editingCard) ? !ehOpcaoAtual(CARD_TYPES_ATUAIS, cardFormData.tipo) : !cardFormData.tipo} />
                 </Label>
                 <FilterSelect
-                  options={CARD_TYPES.map((t) => ({ value: t.value, label: t.label }))}
+                  options={opcoesDoCampo(CARD_TYPES_ATUAIS, CARD_TYPES_ANTIGOS, cardFormData.tipo)}
                   value={cardFormData.tipo}
                   onChange={(v) => setCardFormData({ ...cardFormData, tipo: v })}
                   placeholder="Selecionar tipo"
@@ -3516,10 +3716,10 @@ export default function ProjectDetails() {
               <div className="space-y-[8px]">
                 <Label htmlFor="card-prioridade">
                   Prioridade
-                  <RequiredMark missing={!cardFormData.prioridade} />
+                  <RequiredMark missing={exigeCamposNovos(cardFormData.status, !editingCard) ? !ehOpcaoAtual(CARD_PRIORITIES_ATUAIS, cardFormData.prioridade) : !cardFormData.prioridade} />
                 </Label>
                 <FilterSelect
-                  options={CARD_PRIORITIES.map((p) => ({ value: p.value, label: p.label }))}
+                  options={opcoesDoCampo(CARD_PRIORITIES_ATUAIS, CARD_PRIORITIES_ANTIGAS, cardFormData.prioridade)}
                   value={cardFormData.prioridade}
                   onChange={(v) => setCardFormData({ ...cardFormData, prioridade: v })}
                   placeholder="Selecionar prioridade"
@@ -3571,8 +3771,42 @@ export default function ProjectDetails() {
                     Definido pelo formulário de feedback — não é alterado à mão.
                   </p>
                 )}
+                {editingCard && cardFormData.status === 'inviabilizado'
+                  && editingCard.status !== 'inviabilizado' && !project?.is_system && (
+                  <div className="space-y-[6px] pt-[4px]">
+                    <Label htmlFor="card-motivo-inviabilizacao">Motivo da inviabilização *</Label>
+                    <Textarea
+                      id="card-motivo-inviabilizacao"
+                      rows={3}
+                      value={motivoInviab}
+                      onChange={(e) => setMotivoInviab(e.target.value)}
+                      placeholder="Por que este card está sendo inviabilizado?"
+                      className="resize-none"
+                    />
+                    <p className="text-xs text-[var(--color-muted-foreground)]">
+                      Este motivo será registrado no log do card.
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
+
+            <CamposNovosCard
+              valores={cardFormData}
+              onChange={(parcial) => setCardFormData((prev) => ({ ...prev, ...parcial }))}
+              exige={exigeCamposNovos(cardFormData.status, !editingCard)}
+              desabilitado={!!(editingCard && (editingCard.status === 'finalizado' || editingCard.status === 'inviabilizado')) || sprintIsFinished}
+              podeEditarPrazo={hasPermission(user, 'edit_prazo_solicitante')}
+              prazoJaGravado={!!editingCard}
+              piscarFaltantes={!!editingCard}
+              erros={{
+                solicitante_id: errosCamposNovos.solicitante_id,
+                contato_id: errosCamposNovos.contato_id,
+                data_inicio_prevista: errosCamposNovos.data_inicio_prevista,
+                data_fim_prevista: errosCamposNovos.data_fim_prevista,
+                prazo_solicitante: errosCamposNovos.prazo_solicitante,
+              }}
+            />
 
             <div className="space-y-[8px]">
               <Label htmlFor="card-responsavel">
@@ -3623,7 +3857,7 @@ export default function ProjectDetails() {
 
               <div className="space-y-[8px]">
                 <Label htmlFor="card-data_fim">
-                  Data e Hora de Entrega
+                  Prazo de Entrega
                   {requiresRequiredData(cardFormData.status) && (
                     <RequiredMark missing={!cardFormData.data_fim} />
                   )}
@@ -3647,6 +3881,7 @@ export default function ProjectDetails() {
                     )}
                   />
                 </div>
+                <SituacaoDoPrazo card={editingCard} />
                 {editingCard?.responsavel &&
                   String(editingCard.responsavel) === String(user?.id) &&
                   editingCard?.data_fim &&
@@ -3667,7 +3902,7 @@ export default function ProjectDetails() {
                     * Obrigatório para cards em desenvolvimento (sugerida baseada na estimativa de complexidade)
                     {editingCard && editingCard.status === 'em_desenvolvimento' && !hasPermission(user, 'approve_due_date_requests') && (
                       <span className="block mt-1 text-[var(--color-destructive)]">
-                        Você não tem permissão para alterar a data de entrega de cards em desenvolvimento; use "Solicitar mudança de data".
+                        Você não tem permissão para alterar o prazo de entrega de cards em desenvolvimento; use "Solicitar mudança de data".
                       </span>
                     )}
                   </p>
@@ -3709,6 +3944,8 @@ export default function ProjectDetails() {
                 void loadData();
               }}
             />
+
+            <HistoricoSprints cardId={editingCard?.id} />
 
             <DialogFooter>
               {/* Card fechado: o pedido de REABERTURA fica ao lado do "Fechar",
@@ -4057,6 +4294,8 @@ export default function ProjectDetails() {
           if (!open) {
             setRemoveStageConflict(null);
             setRemoveStageMoveToKey('');
+            setRemoveStageMotivo('');
+            setRemoveStageErro('');
           }
         }}
       >
@@ -4089,6 +4328,29 @@ export default function ProjectDetails() {
             </select>
           </div>
 
+          {removeStageMoveToKey === 'inviabilizado' && !project?.is_system && (
+            <div className="space-y-[6px] mt-[12px]">
+              <Label htmlFor="remove-stage-motivo">Motivo da inviabilização *</Label>
+              <Textarea
+                id="remove-stage-motivo"
+                rows={3}
+                value={removeStageMotivo}
+                onChange={(e) => setRemoveStageMotivo(e.target.value)}
+                placeholder="Por que estes cards estão sendo inviabilizados?"
+                className="resize-none"
+              />
+              <p className="text-xs text-[var(--color-muted-foreground)]">
+                O mesmo motivo vale para todos os cards movidos e é registrado no log de cada um.
+              </p>
+            </div>
+          )}
+
+          {removeStageErro && (
+            <div className="mt-[12px] p-[8px] text-sm text-[var(--color-destructive)] bg-red-50 border border-red-200 rounded-[8px]">
+              {removeStageErro}
+            </div>
+          )}
+
           <DialogFooter className="gap-[8px] mt-[16px]">
             <Button
               type="button"
@@ -4097,6 +4359,8 @@ export default function ProjectDetails() {
                 setRemoveStageMoveDialogOpen(false);
                 setRemoveStageConflict(null);
                 setRemoveStageMoveToKey('');
+                setRemoveStageMotivo('');
+                setRemoveStageErro('');
               }}
             >
               Cancelar
@@ -4482,6 +4746,12 @@ export default function ProjectDetails() {
           setDadosFaltando(null);
           if (pendente) void openEditCardDialog(pendente.card, pendente.opcoes);
         }}
+        onCancelar={() => {
+          // Desistiu: o card continua onde estava, e o movimento pendente é esquecido
+          // (senão o próximo salvamento deste card o levaria à etapa que a pessoa recusou).
+          setDadosFaltando(null);
+          setPendingStatusChange(null);
+        }}
       />
 
       {/* Alert Dialog */}
@@ -4530,6 +4800,9 @@ export default function ProjectDetails() {
         }}
       />
 
+      {/* Retrato de um card numa sprint que ele já deixou (RF9). */}
+      <VerCardModal aberto={!!retrato} card={retrato} onClose={() => setRetrato(null)} />
+
       <CardLogsModal
         cardId={editingCard?.id || null}
         isOpen={logsModalOpen}
@@ -4548,6 +4821,21 @@ export default function ProjectDetails() {
         }}
         onConfirm={handlePendenciaConfirm}
         cardName={pendenciaCardName}
+      />
+
+      <PendenciaModal
+        isOpen={!!inviabCardId}
+        onClose={fecharInviabilizacao}
+        onConfirm={handleInviabilizacaoConfirm}
+        cardName={inviabCardName}
+        textos={{
+          titulo: 'Motivo da Inviabilização',
+          descricao: (nome) =>
+            `Descreva por que o card "${nome}" está sendo movido para "Inviabilizado".`,
+          placeholder: 'Descreva o motivo da inviabilização...',
+          obrigatorio: 'O motivo da inviabilização é obrigatório.',
+          erroAoSalvar: 'Erro ao inviabilizar o card. Tente novamente.',
+        }}
       />
 
       {/* Conclusão Modal */}

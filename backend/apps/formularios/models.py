@@ -222,3 +222,31 @@ class ChamadoCompartilhamento(CompartilhamentoSetorBase):
         indexes = [models.Index(fields=['setor', 'nivel'], name='idx_compart_chamado_setor')]
         verbose_name = 'Compartilhamento de chamado'
         verbose_name_plural = 'Compartilhamentos de chamado'
+
+
+class PortalSnapshot(models.Model):
+    """Última lista que o Portal BWA devolveu COM SUCESSO (setores, colaboradores).
+
+    Existe para uma coisa só: o formulário de card exige Solicitante e Contato, e
+    essas listas moram no Portal. Se o Portal cair, sem esta cópia ninguém criaria
+    card até ele voltar. Aqui fica a última lista boa, para o formulário seguir
+    funcionando (com aviso da data) em vez de travar.
+
+    É BANCO, e não cache do Django, de propósito: o projeto não configura
+    `CACHES`, então o cache é a memória de cada processo — some a cada reinício e
+    não é compartilhado com o Celery. Uma cópia de segurança que some quando o
+    sistema reinicia no meio de uma queda do Portal não serve para nada.
+
+    Uma linha por lista (`chave`), regravada a cada atualização bem-sucedida:
+    cerca de uma escrita por hora, e só leitura quando o Portal falha.
+    """
+    chave = models.CharField(max_length=40, unique=True, verbose_name='Lista')
+    payload = models.JSONField(default=list, verbose_name='Conteúdo')
+    atualizado_em = models.DateTimeField(verbose_name='Atualizado em')
+
+    class Meta:
+        verbose_name = 'Cópia de lista do Portal'
+        verbose_name_plural = 'Cópias de listas do Portal'
+
+    def __str__(self):
+        return f'{self.chave} ({self.atualizado_em:%d/%m/%Y %H:%M})'

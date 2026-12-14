@@ -36,7 +36,17 @@ import { sprintService, type SprintBundle } from '@/services/sprintService';
 import { cachedFetch, invalidateCache, METRICS_BUNDLE_CACHE_KEY } from '@/lib/cachedFetch';
 import { entregueAtrasado, prazoVencido } from '@/lib/prazoDoCard';
 import { projectService } from '@/services/projectService';
-import { cardService, CARD_AREAS, CARD_TYPES, CARD_PRIORITIES, CARD_STATUSES } from '@/services/cardService';
+import {
+  cardService, CARD_STATUSES, CARD_AREAS, CARD_TYPES, CARD_PRIORITIES,
+  CARD_AREAS_ATUAIS, CARD_AREAS_ANTIGAS, CARD_TYPES_ATUAIS, CARD_TYPES_ANTIGOS,
+  CARD_PRIORITIES_ATUAIS, CARD_PRIORITIES_ANTIGAS, opcoesDoCampo, ehOpcaoAtual,
+} from '@/services/cardService';
+import { CamposNovosCard } from '@/components/CamposNovosCard';
+import { DescricaoDoCard } from '@/components/DescricaoDoCard';
+import { HistoricoSprints } from '@/components/HistoricoSprints';
+import { VerCardModal } from '@/components/VerCardModal';
+import { SituacaoDoPrazo } from '@/components/SituacaoDoPrazo';
+import { CAMPOS_NOVOS_VAZIOS } from '@/lib/camposNovos';
 import { userService } from '@/services/userService';
 import { cardLogService } from '@/services/cardLogService';
 import { cardPinService } from '@/services/cardPinService';
@@ -138,6 +148,33 @@ const DEFAULT_SPRINT_STAGE_CONFIGS: ProjectStageConfig[] = [
   { id: 'finalizado', label: 'Finalizado', is_terminal: true, requires_required_data: true },
   { id: 'inviabilizado', label: 'Inviabilizado', is_terminal: true, requires_required_data: false },
 ];
+
+/**
+ * Junta as etapas de vários projetos numa única lista de colunas, preservando a
+ * ordem relativa de cada projeto (usado em "Meus Cards → Por status").
+ *
+ * As etapas são POR PROJETO (cada um tem as suas, em ordem definida pelo
+ * supervisor), mas `Card.status` guarda a chave da etapa — então a mesma chave
+ * em dois projetos é a mesma coluna. Uma etapa nova entra logo depois da
+ * anterior do próprio projeto, e não no fim, para que "Em Homologação" não
+ * acabe depois de "Finalizado" só porque outro projeto a trouxe primeiro.
+ */
+function mesclarEtapas(listas: ProjectStageConfig[][]): ProjectStageConfig[] {
+  const out: ProjectStageConfig[] = [];
+  for (const lista of listas) {
+    let ultimo = -1;
+    for (const etapa of lista) {
+      const i = out.findIndex((e) => e.id === etapa.id);
+      if (i >= 0) {
+        ultimo = i;
+        continue;
+      }
+      out.splice(ultimo + 1, 0, etapa);
+      ultimo += 1;
+    }
+  }
+  return out;
+}
 
 /** Chars do maior rótulo do filtro de status + margem para ícone funil, seta e padding */
 const STATUS_FILTER_TRIGGER_CH =
@@ -342,6 +379,13 @@ export default function SprintDetails() {
   // "Meus Cards" (Atalhos Rápidos) aparece aceso/pressionado enquanto o
   // filtro de responsável estiver no próprio usuário logado.
   const meusCardsAtivo = !!user?.id && projectDeveloperFilter === String(user.id);
+  // "Por status" (RF10): um único kanban com uma coluna por status, com os cards
+  // de todos os projetos juntos. NÃO é salvo: "Meus Cards" sempre abre na visão
+  // por projeto, então a flag volta a falso sempre que o filtro desliga.
+  const [meusCardsPorStatus, setMeusCardsPorStatus] = useState(false);
+  useEffect(() => {
+    if (!meusCardsAtivo) setMeusCardsPorStatus(false);
+  }, [meusCardsAtivo]);
 
   // Deep-link `?dev=<id>` (Dashboard → "Meus Cards") — pré-filtra por responsável.
   useEffect(() => {
@@ -372,6 +416,8 @@ export default function SprintDetails() {
   const [logsModalOpen, setLogsModalOpen] = useState(false);
   const [logsRefreshTrigger, setLogsRefreshTrigger] = useState(0);
   const [editingCard, setEditingCard] = useState<CardType | null>(null);
+  // Card que já saiu desta sprint: abre só para leitura, como saiu (RF9).
+  const [retrato, setRetrato] = useState<CardType | null>(null);
   const [cardFormLoading, setCardFormLoading] = useState(false);
   const [cardFormError, setCardFormError] = useState('');
   const [dueDateRequestOpen, setDueDateRequestOpen] = useState(false);
@@ -388,7 +434,8 @@ export default function SprintDetails() {
     script_url: '',
     area: '',
     tipo: 'feature',
-    prioridade: 'media',
+    // Sem padrão: 'media' é opção ANTIGA e o card novo escolhe uma das atuais.
+    prioridade: '',
     status: 'a_desenvolver',
     responsavel: '',
     data_inicio: '',
@@ -397,7 +444,10 @@ export default function SprintDetails() {
     // padrão. Precisa existir nas duas telas que criam card — senão o campo
     // sumiria dependendo de onde a pessoa clicou em "Novo Card".
     gerar_formulario_feedback: false,
+    ...CAMPOS_NOVOS_VAZIOS,
   });
+  // Erros por campo devolvidos pelo backend nos campos novos do RF1.
+  const [errosCamposNovos, setErrosCamposNovos] = useState<Record<string, string>>({});
   const [cardLinks, setCardLinks] = useState<CardLink[]>([]);
   const [newLinkUrl, setNewLinkUrl] = useState('');
   const [newLinkLabel, setNewLinkLabel] = useState('');
@@ -693,7 +743,13 @@ export default function SprintDetails() {
           comparison = (a.responsavel_name || '').localeCompare(b.responsavel_name || '');
           break;
         case 'prioridade':
-          const priorityOrder = { 'absoluta': 4, 'alta': 3, 'media': 2, 'baixa': 1 };
+          // Cada prioridade nova fica no mesmo degrau da antiga equivalente (RF8).
+          const priorityOrder = {
+            'urgente': 4, 'absoluta': 4,
+            'prioridade_bwa': 3, 'alta': 3,
+            'melhoria_com_ganho': 2, 'media': 2,
+            'demais_pedidos': 1, 'baixa': 1,
+          };
           comparison = (priorityOrder[a.prioridade as keyof typeof priorityOrder] || 0) - 
                       (priorityOrder[b.prioridade as keyof typeof priorityOrder] || 0);
           break;
@@ -880,13 +936,15 @@ export default function SprintDetails() {
       script_url: '',
       area: '',
       tipo: 'feature',
-      prioridade: 'media',
+      prioridade: '',
       status: initialStatus,
       responsavel: '',
       data_inicio: '',
       data_fim: '',
       gerar_formulario_feedback: false,
+      ...CAMPOS_NOVOS_VAZIOS,
     });
+    setErrosCamposNovos({});
     setCardLinks([]);
     setNewLinkUrl('');
     setNewLinkLabel('');
@@ -903,6 +961,12 @@ export default function SprintDetails() {
     options?: { skipUrlSync?: boolean },
   ) => {
     e?.stopPropagation();
+
+    // O formulário buscaria o card de hoje e deixaria editá-lo daqui.
+    if (card.seguiu_para) {
+      setRetrato(card);
+      return;
+    }
 
     const sid = sprintId?.trim();
     if (editingCard?.id === card.id && cardDialogOpen) {
@@ -944,15 +1008,23 @@ export default function SprintDetails() {
         nome: fullCard.nome,
         descricao: fullCard.descricao || '',
         script_url: fullCard.script_url || '',
-        area: fullCard.area || 'backend',
+        area: fullCard.area || '',
         tipo: fullCard.tipo || 'feature',
-        prioridade: fullCard.prioridade || 'media',
+        prioridade: fullCard.prioridade || '',
         status: fullCard.status || 'a_desenvolver',
         responsavel: fullCard.responsavel || '',
         data_inicio: dataInicio,
         data_fim: fullCard.data_fim || '',
         gerar_formulario_feedback: !!fullCard.gerar_formulario_feedback,
+        solicitante_id: fullCard.solicitante_id || '',
+        contato_id: fullCard.contato_id || '',
+        contato_nome: fullCard.contato_nome || '',
+        contato_setor: fullCard.contato_setor || '',
+        data_inicio_prevista: fullCard.data_inicio_prevista || '',
+        data_fim_prevista: fullCard.data_fim_prevista || '',
+        prazo_solicitante: fullCard.prazo_solicitante || '',
       });
+      setErrosCamposNovos({});
       setCardLinks(fullCard.links ?? []);
       setNewLinkUrl('');
       setNewLinkLabel('');
@@ -1101,7 +1173,7 @@ export default function SprintDetails() {
     if (oldDataFim !== newDataFim) {
       const oldDataFimStr = oldDataFim ? formatDateTime(oldDataFim) : 'Não definida';
       const newDataFimStr = newDataFim ? formatDateTime(newDataFim) : 'Não definida';
-      changes.push(`Data de entrega: "${oldDataFimStr}" → "${newDataFimStr}"`);
+      changes.push(`Prazo de entrega: "${oldDataFimStr}" → "${newDataFimStr}"`);
     }
     
     return changes;
@@ -1125,6 +1197,21 @@ export default function SprintDetails() {
     return str.charAt(0).toUpperCase() + str.slice(1);
   };
 
+  // RF1 (PRD dez/2026): quando os campos novos do card são obrigatórios. ESPELHA
+  // `projects/campos_novos.py`, que é quem faz valer: card NOVO exige sempre; card
+  // existente só numa etapa de trabalho (exige dados e não é terminal); projeto de
+  // sistema é isento. Aqui só se avisa antes — a recusa de verdade vem do backend.
+  const exigeCamposNovos = (status: string, criando: boolean): boolean => {
+    const projeto = projects.find((p) => p.id === selectedProjectForCard);
+    if (projeto?.is_system) return false;
+    if (criando) return true;
+    const etapas = (selectedProjectForCard
+      ? projectKanbanStagesByProjectId[selectedProjectForCard]
+      : undefined) ?? DEFAULT_SPRINT_STAGE_CONFIGS;
+    const etapa = etapas.find((s) => s.id === status);
+    return !!etapa?.requires_required_data && !etapa?.is_terminal;
+  };
+
   // Validar se card tem todos os dados obrigatórios para etapas que exigem dados
   const validateCardRequiredData = (card: typeof cardFormData): { valid: boolean; missing: string[] } => {
     const missing: string[] = [];
@@ -1136,7 +1223,16 @@ export default function SprintDetails() {
       missing.push('data de início');
     }
     if (!card.data_fim) {
-      missing.push('data de entrega');
+      missing.push('prazo de entrega');
+    }
+
+    // Campos novos do RF1. Valor ANTIGO (ex.: "Absoluta") conta como pendência.
+    if (exigeCamposNovos(card.status, !editingCard)) {
+      if (!ehOpcaoAtual(CARD_PRIORITIES_ATUAIS, card.prioridade)) missing.push('prioridade');
+      if (!ehOpcaoAtual(CARD_AREAS_ATUAIS, card.area)) missing.push('área');
+      if (!ehOpcaoAtual(CARD_TYPES_ATUAIS, card.tipo)) missing.push('tipo');
+      if (!card.solicitante_id) missing.push('solicitante');
+      if (!card.contato_id) missing.push('contato');
     }
     
     return {
@@ -1188,15 +1284,17 @@ export default function SprintDetails() {
       }
     }
     
-    // Validar se está mudando para uma etapa que exige dados obrigatórios
-    if (requiresRequiredData(cardFormData.status)) {
+    // Validar se está mudando para uma etapa que exige dados obrigatórios (ou, no
+    // card NOVO, os campos do RF1, que valem em qualquer coluna).
+    if (requiresRequiredData(cardFormData.status) || exigeCamposNovos(cardFormData.status, !editingCard)) {
       const validation = validateCardRequiredData(cardFormData);
       if (!validation.valid) {
         const missingList = validation.missing.map((item, index) => `${index + 1}. ${capitalizeFirst(item)}`).join('\n');
         const stageLabel = cardFormData.status === 'em_desenvolvimento' ? 'Em Desenvolvimento' :
                           cardFormData.status === 'parado_pendencias' ? 'Parado por Pendências' :
                           cardFormData.status === 'em_homologacao' ? 'Em Homologação' :
-                          cardFormData.status === 'finalizado' ? 'Concluído' : cardFormData.status;
+                          cardFormData.status === 'finalizado' ? 'Concluído' :
+                          (CARD_STATUSES.find((st) => st.value === cardFormData.status)?.label ?? cardFormData.status);
         setCardFormError(`Para o status "${stageLabel}", é necessário preencher:\n\n${missingList}.`);
         setCardFormLoading(false);
         return;
@@ -1244,6 +1342,11 @@ export default function SprintDetails() {
         projeto: selectedProjectForCard!,
         links: cardLinks,
         gerar_formulario_feedback: cardFormData.gerar_formulario_feedback,
+        solicitante_id: cardFormData.solicitante_id,
+        contato_id: cardFormData.contato_id,
+        data_inicio_prevista: cardFormData.data_inicio_prevista || null,
+        data_fim_prevista: cardFormData.data_fim_prevista || null,
+        prazo_solicitante: cardFormData.prazo_solicitante || null,
       };
 
       if (editingCard) {
@@ -1303,6 +1406,16 @@ export default function SprintDetails() {
     } catch (err: any) {
       const errorData = err.response?.data;
       let errorMessage = 'Erro ao salvar card';
+      if (errorData && typeof errorData === 'object') {
+        // Erro de cada campo novo do RF1 aparece embaixo do próprio campo.
+        const porCampo: Record<string, string> = {};
+        for (const campo of ['prioridade', 'area', 'tipo', 'solicitante_id', 'contato_id',
+          'data_inicio_prevista', 'data_fim_prevista', 'prazo_solicitante']) {
+          const v = (errorData as Record<string, unknown>)[campo];
+          if (Array.isArray(v) && v.length) porCampo[campo] = String(v[0]);
+        }
+        setErrosCamposNovos(porCampo);
+      }
       if (errorData) {
         if (typeof errorData === 'string') {
           errorMessage = errorData;
@@ -1786,7 +1899,7 @@ export default function SprintDetails() {
     });
   };
 
-  const renderCard = (card: CardType) => {
+  const renderCard = (card: CardType, opts?: { mostrarProjeto?: boolean }) => {
     const isFinished = isCardFromFinishedSprint(card);
     const isCardDelivered = card.status === 'finalizado' || card.status === 'inviabilizado';
     // Permitir clique para visualização sempre (mesmo se sprint finalizada ou card finalizado)
@@ -1816,6 +1929,11 @@ export default function SprintDetails() {
               {card.nome}
             </span>
           </div>
+          {card.seguiu_para && (
+            <Badge variant="outline" className="shrink-0 text-[10px]">
+              → {card.seguiu_para}
+            </Badge>
+          )}
           {!isFinished && !isCardDelivered && (
             <div className="flex gap-[2px] opacity-0 group-hover:opacity-100 transition-opacity">
               <Button
@@ -1849,6 +1967,17 @@ export default function SprintDetails() {
             </div>
           )}
         </div>
+
+        {/* Na visão "Por status" os projetos se misturam na mesma coluna, então
+            o card diz de qual é. */}
+        {opts?.mostrarProjeto && (
+          <div className={cn('mt-[4px] flex items-center gap-[4px] text-[11px]', ink)}>
+            <FolderKanban className="h-[11px] w-[11px] shrink-0" />
+            <span className="truncate">
+              {sprintProjects.find((p) => String(p.id) === String(card.projeto))?.nome ?? 'Projeto'}
+            </span>
+          </div>
+        )}
 
         {/* Entrega (logo abaixo do nome) + Tag atrasado/pendencias alinhada à direita */}
         {card.data_fim && (
@@ -1961,6 +2090,48 @@ export default function SprintDetails() {
     </div>
     );
   };
+
+  // Cards do "Meus Cards" (só calculado com o filtro ligado). Mesma regra de
+  // projetos do quadro por projeto: Sugestões e Suporte ficam de fora.
+  const projetosMeusCards = meusCardsAtivo
+    ? sprintProjects.filter((p) => {
+        const nome = normalizeProjectName(p.nome || '');
+        return nome !== 'sugestoes' && nome !== 'suporte';
+      })
+    : [];
+  // Ordenação aplicada à lista TODA, não projeto a projeto: na visão por status
+  // os projetos dividem a coluna, e a ordem escolhida tem de valer entre eles.
+  const cardsMeusCards = meusCardsAtivo
+    ? getFilteredAndSortedCards(projetosMeusCards.flatMap((p) => getCardsForProject(p.id)))
+    : [];
+  const projetosComCardsMeusCards = new Set(cardsMeusCards.map((c) => String(c.projeto))).size;
+
+  // Colunas da visão por status: união das etapas dos projetos em que há card.
+  // Um status que nenhuma etapa conhece (ex.: etapa removida do projeto) ganha
+  // coluna própria no fim — sumir com o card em silêncio seria pior.
+  const colunasMeusCards = (() => {
+    if (!meusCardsAtivo || !meusCardsPorStatus) return [] as ProjectStageConfig[];
+    const idsComCard = new Set(cardsMeusCards.map((c) => String(c.projeto)));
+    const listas = projetosMeusCards
+      .filter((p) => idsComCard.has(String(p.id)))
+      .map((p) =>
+        projectKanbanStagesByProjectId[String(p.id)]?.length
+          ? projectKanbanStagesByProjectId[String(p.id)]
+          : DEFAULT_SPRINT_STAGE_CONFIGS,
+      );
+    const colunas = mesclarEtapas(listas.length > 0 ? listas : [DEFAULT_SPRINT_STAGE_CONFIGS]);
+    for (const card of cardsMeusCards) {
+      if (!colunas.some((c) => c.id === card.status)) {
+        colunas.push({
+          id: card.status,
+          label: CARD_STATUSES.find((st) => st.value === card.status)?.label ?? String(card.status),
+          is_terminal: false,
+          requires_required_data: false,
+        });
+      }
+    }
+    return colunas;
+  })();
 
   return (
     <div className="flex flex-col h-[calc(100vh-64px-64px)] min-h-0">
@@ -2452,8 +2623,84 @@ export default function SprintDetails() {
         )}
       </div>
 
+      {/* Meus Cards: resumo e a flag "Por status" */}
+      {viewMode === 'kanban' && meusCardsAtivo && (
+        <div className="mb-[16px] flex flex-shrink-0 items-center justify-between gap-[12px]">
+          <div>
+            <h2 className="text-base font-semibold text-[var(--color-foreground)]">
+              Meus Cards · {sprint.nome}
+            </h2>
+            <p className="text-xs text-[var(--color-muted-foreground)]">
+              {cardsMeusCards.length} {cardsMeusCards.length === 1 ? 'card' : 'cards'} em{' '}
+              {projetosComCardsMeusCards} {projetosComCardsMeusCards === 1 ? 'projeto' : 'projetos'}
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant={meusCardsPorStatus ? 'default' : 'outline'}
+            aria-pressed={meusCardsPorStatus}
+            onClick={() => setMeusCardsPorStatus((v) => !v)}
+            className="gap-2"
+            title="Um único kanban, com uma coluna por status e os cards de todos os projetos juntos"
+          >
+            <ListChecks className="h-4 w-4" />
+            Por status
+          </Button>
+        </div>
+      )}
+
+      {/* Meus Cards, "Por status": um kanban só, uma coluna por status */}
+      {viewMode === 'kanban' && meusCardsAtivo && meusCardsPorStatus && (
+        <div className="flex-1 min-h-0 flex flex-col">
+          {cardsMeusCards.length === 0 ? (
+            <Card className="flex-1">
+              <CardContent className="flex h-full flex-col items-center justify-center py-[48px]">
+                <LayoutGrid className="mb-[16px] h-[48px] w-[48px] text-[var(--color-muted-foreground)]" />
+                <p className="text-lg font-medium text-[var(--color-foreground)]">
+                  Nenhum card seu nesta sprint
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="flex flex-1 min-h-0 gap-[16px] overflow-x-auto pb-[16px]">
+              {colunasMeusCards.map((coluna) => {
+                const cardsDaColuna = cardsMeusCards.filter((c) => c.status === coluna.id);
+                return (
+                  <div
+                    key={coluna.id}
+                    className={cn(
+                      'flex h-full w-[300px] flex-shrink-0 flex-col rounded-[12px] border',
+                      'border-[var(--color-border)] bg-[var(--color-muted)]/30',
+                    )}
+                  >
+                    <div className="border-b border-[var(--color-border)] p-[12px]">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted-foreground)]">
+                        {coluna.label}
+                        {cardsDaColuna.length > 0 && (
+                          <span className="ml-[6px]">{cardsDaColuna.length}</span>
+                        )}
+                      </h3>
+                    </div>
+                    <div className="min-h-0 flex-1 space-y-[8px] overflow-y-auto p-[12px]">
+                      {cardsDaColuna.length > 0 ? (
+                        cardsDaColuna.map((c) => renderCard(c, { mostrarProjeto: true }))
+                      ) : (
+                        <div className="py-[16px] text-center text-xs text-[var(--color-muted-foreground)]">
+                          Nenhum card
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Kanban de Projetos */}
-      {viewMode === 'kanban' && (
+      {viewMode === 'kanban' && !(meusCardsAtivo && meusCardsPorStatus) && (
       <div className="flex-1 min-h-0 flex flex-col">
         {sprintProjects.length === 0 ? (
           <Card className="flex-1">
@@ -2636,7 +2883,7 @@ export default function SprintDetails() {
                           </h4>
                           <div className="space-y-[8px]">
                             {stageCards.length > 0 ? (
-                              stageCards.map(renderCard)
+                              stageCards.map((c) => renderCard(c))
                             ) : (
                               <div className="text-center py-[16px] text-xs text-[var(--color-muted-foreground)]">
                                 Nenhum card
@@ -3121,17 +3368,13 @@ export default function SprintDetails() {
               />
             </div>
 
-            <div className="space-y-[8px]">
-              <Label htmlFor="card-descricao">Descrição / Instruções</Label>
-              <Textarea
-                id="card-descricao"
-                placeholder="Descreva o card, instruções detalhadas, requisitos, etc..."
-                value={cardFormData.descricao}
-                onChange={(e) => setCardFormData({ ...cardFormData, descricao: e.target.value })}
-                rows={4}
-                disabled={!!(editingCard && (editingCard.status === 'finalizado' || editingCard.status === 'inviabilizado'))}
-              />
-            </div>
+            <DescricaoDoCard
+              id="card-descricao"
+              placeholder="Descreva o card, instruções detalhadas, requisitos, etc..."
+              value={cardFormData.descricao}
+              onChange={(valor) => setCardFormData((prev) => ({ ...prev, descricao: valor }))}
+              disabled={!!(editingCard && (editingCard.status === 'finalizado' || editingCard.status === 'inviabilizado'))}
+            />
 
             {/* ── Links do Card ─────────────────────────────────── */}
             <div className="space-y-[12px] rounded-lg border border-[var(--color-border)] p-[12px]">
@@ -3338,7 +3581,7 @@ export default function SprintDetails() {
                   disabled={!!(editingCard && (editingCard.status === 'finalizado' || editingCard.status === 'inviabilizado'))}
                 >
                   <option value="" disabled hidden>Selecionar área</option>
-                  {CARD_AREAS.map((area) => (
+                  {opcoesDoCampo(CARD_AREAS_ATUAIS, CARD_AREAS_ANTIGAS, cardFormData.area).map((area) => (
                     <option key={area.value} value={area.value}>{area.label}</option>
                   ))}
                 </select>
@@ -3354,7 +3597,7 @@ export default function SprintDetails() {
                   required
                   disabled={!!(editingCard && (editingCard.status === 'finalizado' || editingCard.status === 'inviabilizado'))}
                 >
-                  {CARD_TYPES.map((tipo) => (
+                  {opcoesDoCampo(CARD_TYPES_ATUAIS, CARD_TYPES_ANTIGOS, cardFormData.tipo).map((tipo) => (
                     <option key={tipo.value} value={tipo.value}>{tipo.label}</option>
                   ))}
                 </select>
@@ -3372,7 +3615,8 @@ export default function SprintDetails() {
                   required
                   disabled={!!(editingCard && (editingCard.status === 'finalizado' || editingCard.status === 'inviabilizado'))}
                 >
-                  {CARD_PRIORITIES.map((prioridade) => (
+                  <option value="" disabled hidden>Selecionar prioridade</option>
+                  {opcoesDoCampo(CARD_PRIORITIES_ATUAIS, CARD_PRIORITIES_ANTIGAS, cardFormData.prioridade).map((prioridade) => (
                     <option key={prioridade.value} value={prioridade.value}>{prioridade.label}</option>
                   ))}
                 </select>
@@ -3420,6 +3664,23 @@ export default function SprintDetails() {
               </div>
             </div>
 
+            <CamposNovosCard
+              valores={cardFormData}
+              onChange={(parcial) => setCardFormData((prev) => ({ ...prev, ...parcial }))}
+              exige={exigeCamposNovos(cardFormData.status, !editingCard)}
+              desabilitado={!!(editingCard && (editingCard.status === 'finalizado' || editingCard.status === 'inviabilizado'))}
+              podeEditarPrazo={hasPermission(user, 'edit_prazo_solicitante')}
+              prazoJaGravado={!!editingCard}
+              piscarFaltantes={!!editingCard}
+              erros={{
+                solicitante_id: errosCamposNovos.solicitante_id,
+                contato_id: errosCamposNovos.contato_id,
+                data_inicio_prevista: errosCamposNovos.data_inicio_prevista,
+                data_fim_prevista: errosCamposNovos.data_fim_prevista,
+                prazo_solicitante: errosCamposNovos.prazo_solicitante,
+              }}
+            />
+
             <div className="space-y-[8px]">
               <Label htmlFor="card-responsavel">Responsável</Label>
               <UserSelect
@@ -3446,7 +3707,7 @@ export default function SprintDetails() {
               </div>
 
               <div className="space-y-[8px]">
-                <Label htmlFor="card-data_fim">Data e Hora de Entrega</Label>
+                <Label htmlFor="card-data_fim">Prazo de Entrega</Label>
                 <DateTimePicker
                   id="card-data_fim"
                   value={cardFormData.data_fim}
@@ -3460,6 +3721,7 @@ export default function SprintDetails() {
                     !hasPermission(user, 'approve_due_date_requests')
                   )}
                 />
+                <SituacaoDoPrazo card={editingCard} />
                 {editingCard?.responsavel &&
                   String(editingCard.responsavel) === String(user?.id) &&
                   editingCard?.data_fim &&
@@ -3480,7 +3742,7 @@ export default function SprintDetails() {
                     * Obrigatório para cards em desenvolvimento (sugerida baseada na estimativa de complexidade)
                     {editingCard && editingCard.status === 'em_desenvolvimento' && !hasPermission(user, 'approve_due_date_requests') && (
                       <span className="block mt-1 text-[var(--color-destructive)]">
-                        Você não tem permissão para alterar a data de entrega de cards em desenvolvimento; use "Solicitar mudança de data".
+                        Você não tem permissão para alterar o prazo de entrega de cards em desenvolvimento; use "Solicitar mudança de data".
                       </span>
                     )}
                   </p>
@@ -3522,6 +3784,8 @@ export default function SprintDetails() {
                 void loadData({ force: true });
               }}
             />
+
+            <HistoricoSprints cardId={editingCard?.id} />
 
             <DialogFooter>
               {/* Card fechado: o pedido de REABERTURA fica ao lado do "Fechar",
@@ -3786,6 +4050,9 @@ export default function SprintDetails() {
       </Dialog>
 
       {/* Card Logs Modal */}
+      {/* Retrato de um card numa sprint que ele já deixou (RF9). */}
+      <VerCardModal aberto={!!retrato} card={retrato} onClose={() => setRetrato(null)} />
+
       <CardLogsModal
         cardId={editingCard?.id || null}
         isOpen={logsModalOpen}

@@ -3,19 +3,23 @@ from django.db import IntegrityError, models, transaction
 
 
 class GeekDayGrupo(models.Model):
-    """Conjunto de setores que sorteiam JUNTOS — a unidade do Geek Day.
+    """Fila e ciclo do Geek Day. Hoje existe UM grupo só, para a empresa toda.
 
-    Decisão de produto: o Geek Day é POR SETOR, não da empresa inteira. O
-    grupo existe para a exceção — o admin pode juntar dois ou mais setores que
-    queiram fazer o ritual junto. A priori cada setor é o próprio grupo, e isso
-    vale sem cadastro nenhum: `grupo_do_usuario` cria o grupo do setor na hora
-    em que alguém abre a tela (ver lá).
+    Historicamente o Geek Day era POR SETOR: cada setor era o próprio grupo e o
+    admin podia juntar setores. O PRD de dez/2026 (RF11) acabou com isso: a
+    lista é única. O model continua existindo porque o ciclo (`current_cycle`)
+    e o histórico de sorteios (`GeekDayDraw.grupo`, PROTECT) moram nele, e
+    tirar a tabela exigiria reescrever o histórico sem ganho nenhum.
+
+    O que muda na prática: `grupo_do_setor` devolve sempre o grupo único (e
+    vincula o setor a ele se ainda não estiver), então todo setor, antigo ou
+    criado amanhã, cai na mesma fila. Quem NÃO deve aparecer na roleta é
+    decisão do gestor, registrada em `GeekDayExcluido` — não é mais o setor que
+    decide.
 
     Este model era `GeekDayConfig`, um SINGLETON (pk=1) com um `current_cycle`
-    único para toda a empresa. O ciclo agora é DO GRUPO, e é por isso que o
-    rename foi feito de verdade (RenameModel, tabela preservada): resetar o
-    sorteio de um setor não pode zerar a fila do setor vizinho, e o histórico
-    de cada grupo tem de continuar de pé.
+    único para toda a empresa; depois virou grupo por setor; agora volta a ser
+    efetivamente um só, mas por escolha de produto, não por limitação.
     """
     nome = models.CharField(max_length=80, verbose_name='Nome do grupo')
     setores = models.ManyToManyField(
@@ -74,12 +78,26 @@ class GeekDayGrupoSetor(models.Model):
         return f'{self.setor} → {self.grupo}'
 
 
-def grupo_do_setor(setor):
-    """Grupo que contém `setor`, criando um grupo só dele se não houver nenhum.
+def grupo_unico():
+    """O grupo do Geek Day (RF11: a lista é uma só para a empresa).
 
-    É este `get_or_create` implícito que faz valer "a priori cada setor é o
-    próprio grupo": setor novo passa a sortear sozinho no dia em que é criado,
-    sem exigir que alguém lembre de configurar grupo para ele.
+    É o mais antigo — na migração `0010` ele é o "Geek Day" que já tinha o
+    ciclo corrente. Banco sem grupo nenhum (instalação nova, teste) ganha um na
+    hora, para a tela nunca abrir sem fila.
+    """
+    grupo = GeekDayGrupo.objects.order_by('pk').first()
+    if grupo is None:
+        grupo = GeekDayGrupo.objects.create(nome='Geek Day')
+    return grupo
+
+
+def grupo_do_setor(setor):
+    """Grupo que contém `setor` — sempre o grupo único.
+
+    Setor sem vínculo (recém-criado) é vinculado ao grupo único aqui mesmo, e
+    não a um grupo novo: é isto que impede, depois do RF11, uma segunda fila
+    nascer sozinha quando alguém cria um setor. `usuarios_do_grupo` continua
+    achando as pessoas pelo vínculo setor→grupo, então o vínculo TEM de existir.
     """
     vinculo = (GeekDayGrupoSetor.objects
                .select_related('grupo')
@@ -89,24 +107,20 @@ def grupo_do_setor(setor):
         return vinculo.grupo
     try:
         with transaction.atomic():
-            grupo = GeekDayGrupo.objects.create(nome=setor.nome)
+            grupo = grupo_unico()
             GeekDayGrupoSetor.objects.create(grupo=grupo, setor=setor)
             return grupo
     except IntegrityError:
         # Corrida: duas requisições do mesmo setor chegaram juntas e o UNIQUE
-        # de `setor` barrou a segunda. O `atomic` desfez o grupo órfão que ela
-        # tinha acabado de criar, então basta reler o vínculo que venceu.
+        # de `setor` barrou a segunda. Basta reler o vínculo que venceu.
         vinculo = (GeekDayGrupoSetor.objects
                    .select_related('grupo')
                    .filter(setor=setor).first())
         if vinculo is None:
-            # Não havia corrida — o IntegrityError é outro (foi assim que
-            # apareceu a sequência de ids dessincronizada, corrigida em
-            # geekday/0008). Deixar subir: engolir aqui trocaria a causa real
-            # por um "não encontrado" enganoso.
+            # Não havia corrida — o IntegrityError é outro. Deixar subir:
+            # engolir aqui trocaria a causa real por um "não encontrado".
             raise
         return vinculo.grupo
-
 
 def grupo_do_usuario(user):
     """Grupo de Geek Day do usuário: o grupo do seu setor PRIMÁRIO.
@@ -203,6 +217,11 @@ def usuarios_do_grupo(grupo):
             .filter(condicao))
 
 
+def ids_excluidos_do_geekday():
+    """Ids de quem o gestor tirou da roleta (`GeekDayExcluido`)."""
+    return GeekDayExcluido.objects.values_list('usuario_id', flat=True)
+
+
 def participantes_do_sorteio(grupo):
     """Quem PODE SER SORTEADO no grupo: pertence a ele E participa do trabalho.
 
@@ -218,6 +237,11 @@ def participantes_do_sorteio(grupo):
     tocar em código. `view_geekday` NÃO serve para isto: ela é sobre ASSISTIR
     ao ritual (e ver o histórico), não sobre participar dele.
 
+    Além do piso de trabalho, o gestor pode TIRAR alguém da roleta
+    (`GeekDayExcluido`, RF11) — por exemplo quem não apresenta nunca. É um
+    corte a mais, aplicado só aqui: `usuarios_do_grupo` (resolver quem já foi
+    sorteado) não o enxerga, pelo mesmo motivo do recorte de participação.
+
     O critério vem inteiro de `ids_que_participam_do_trabalho` — que já soma
     permissão individual, grupos, superuser e `Cargo.permissoes_padrao`. NÃO
     reimplementar nada disso aqui: duas definições de "participa" divergiriam
@@ -228,7 +252,47 @@ def participantes_do_sorteio(grupo):
     """
     from apps.accounts.permissions import ids_que_participam_do_trabalho
 
-    return usuarios_do_grupo(grupo).filter(pk__in=ids_que_participam_do_trabalho())
+    return (usuarios_do_grupo(grupo)
+            .filter(pk__in=ids_que_participam_do_trabalho())
+            .exclude(pk__in=ids_excluidos_do_geekday()))
+
+
+class GeekDayExcluido(models.Model):
+    """Quem o gestor TIROU da roleta do Geek Day (RF11).
+
+    A regra automática (ativo, não-admin, com `view_content`) continua valendo
+    como piso. Esta tabela é o corte que o gestor faz por cima: quem está aqui
+    não é sorteado, mesmo atendendo ao piso.
+
+    É uma lista de EXCLUSÃO (e não de inclusão) de propósito: pessoa nova que
+    entra na empresa passa a participar sozinha, como sempre foi, sem ninguém
+    precisar lembrar de marcá-la. Esquecer de incluir alguém é invisível;
+    esquecer de excluir é visível na primeira roleta.
+
+    Não apaga histórico: quem sai da roleta continua aparecendo no que já
+    sorteou — a exclusão é só sobre o futuro.
+    """
+    usuario = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='geekday_excluido',
+        verbose_name='Usuário fora da roleta',
+    )
+    excluido_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='+',
+        verbose_name='Excluído por',
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='Excluído em')
+
+    class Meta:
+        verbose_name = 'Usuário fora da roleta do Geek Day'
+        verbose_name_plural = 'Usuários fora da roleta do Geek Day'
+
+    def __str__(self):
+        return f'{self.usuario} (fora da roleta)'
 
 
 class GeekDayDraw(models.Model):

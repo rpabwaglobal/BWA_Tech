@@ -7,9 +7,9 @@ from rest_framework.permissions import IsAuthenticated
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, Max, Q
 from django.utils import timezone
-from .models import (GeekDayDraw, GeekDayGrupo, GeekDayGrupoSetor,
-                     grupo_do_usuario, participantes_do_sorteio,
-                     usuarios_do_grupo)
+from .models import (GeekDayDraw, GeekDayExcluido, GeekDayGrupo,
+                     grupo_do_usuario, ids_excluidos_do_geekday,
+                     participantes_do_sorteio, usuarios_do_grupo)
 from .serializers import (GeekDayDrawSerializer, GeekDayGrupoSerializer,
                           GeekDayUserStatusSerializer)
 from apps.accounts.profile_picture_utils import get_profile_picture_url
@@ -45,102 +45,27 @@ def _pode_ver_outro_grupo(user):
             or user.has_perm('accounts.view_cross_setor'))
 
 
-class GeekDayGrupoViewSet(viewsets.ModelViewSet):
-    """Administração dos grupos de Geek Day (quais setores sorteiam juntos).
+class GeekDayGrupoViewSet(viewsets.ReadOnlyModelViewSet):
+    """O grupo do Geek Day — SÓ LEITURA desde o RF11.
 
-    Leitura para quem já acessa a tela do Geek Day (`view_metrics`) — a tela
-    precisa saber o nome do grupo e o ciclo. Criar, renomear e mexer nos
-    setores exige `manage_geekday`.
+    A lista do Geek Day é única para a empresa; criar, renomear, juntar setores
+    ou excluir grupo deixou de existir, porque qualquer um desses gestos
+    recriaria a segunda fila que o RF11 aboliu. Quem decide quem aparece na
+    roleta agora é `GeekDayDrawViewSet.definir_participacao`.
+
+    A leitura continua porque a tela precisa do nome do grupo e do ciclo
+    (`meu`). Exige o mesmo `view_geekday`/`manage_geekday` de antes.
     """
     serializer_class = GeekDayGrupoSerializer
     queryset = GeekDayGrupo.objects.prefetch_related('setores').all()
-    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
-
-    def get_permissions(self):
-        classes = [IsAuthenticated, PODE_VER_GEEKDAY]
-        if self.request.method not in permissions.SAFE_METHODS:
-            classes.append(PodeGerenciarGeekDay)
-        return [c() for c in classes]
+    permission_classes = [IsAuthenticated, PODE_VER_GEEKDAY]
 
     @action(detail=False, methods=['get'])
     def meu(self, request):
-        """Grupo do próprio usuário — cria o grupo do setor dele se ainda não
-        existir. É a chamada que a tela faz para saber em que Geek Day está."""
+        """Grupo do próprio usuário — hoje, o grupo único. É a chamada que a
+        tela faz para saber o nome e o ciclo corrente do Geek Day."""
         grupo = grupo_do_usuario(request.user)
         return Response(self.get_serializer(grupo).data)
-
-    @action(detail=True, methods=['post'], url_path='adicionar-setor')
-    def adicionar_setor(self, request, pk=None):
-        """Junta um setor a este grupo. Body: {"setor": <id>}."""
-        grupo = self.get_object()
-        setor = self._resolver_setor(request)
-        vinculo = (GeekDayGrupoSetor.objects
-                   .select_related('grupo')
-                   .filter(setor=setor).first())
-        if vinculo and vinculo.grupo_id != grupo.pk:
-            return Response(
-                {'detail': f'O setor «{setor.nome}» já está no grupo '
-                           f'«{vinculo.grupo.nome}». Remova-o de lá antes.'},
-                status=status.HTTP_400_BAD_REQUEST)
-        if not vinculo:
-            GeekDayGrupoSetor.objects.create(grupo=grupo, setor=setor)
-        return Response(self.get_serializer(self._recarregar(grupo)).data)
-
-    @action(detail=True, methods=['post'], url_path='remover-setor')
-    def remover_setor(self, request, pk=None):
-        """Tira um setor deste grupo. Body: {"setor": <id>}.
-
-        O setor não fica órfão: no próximo acesso `grupo_do_usuario` cria o
-        grupo dele (a priori cada setor é o seu próprio grupo). Os sorteios já
-        registrados continuam no grupo antigo — é histórico, não muda de dono.
-        """
-        grupo = self.get_object()
-        setor = self._resolver_setor(request)
-        apagados, _ = GeekDayGrupoSetor.objects.filter(grupo=grupo, setor=setor).delete()
-        if not apagados:
-            return Response(
-                {'detail': f'O setor «{setor.nome}» não faz parte deste grupo.'},
-                status=status.HTTP_400_BAD_REQUEST)
-        return Response(self.get_serializer(self._recarregar(grupo)).data)
-
-    def destroy(self, request, *args, **kwargs):
-        """Excluir grupo só enquanto ele não tem memória.
-
-        A FK do sorteio é PROTECT: apagar um grupo com histórico apagaria (ou
-        recusaria com erro de banco) o registro de quem já apresentou. Melhor
-        dizer isso em português.
-        """
-        grupo = self.get_object()
-        sorteios = GeekDayDraw.objects.filter(grupo=grupo).count()
-        if sorteios:
-            return Response(
-                {'detail': f'Este grupo tem {sorteios} sorteio(s) registrado(s) '
-                           'e não pode ser excluído. Remova os setores dele se '
-                           'quiser desativá-lo.'},
-                status=status.HTTP_409_CONFLICT)
-        return super().destroy(request, *args, **kwargs)
-
-    @staticmethod
-    def _recarregar(grupo):
-        """Descarta o cache do `prefetch_related('setores')` antes de serializar.
-
-        `get_object()` vem do queryset com prefetch; sem isto a resposta de
-        adicionar/remover setor mostraria a lista de ANTES da alteração — o
-        cliente veria o vínculo que acabou de mexer como se nada tivesse
-        acontecido.
-        """
-        grupo.refresh_from_db()
-        return grupo
-
-    def _resolver_setor(self, request):
-        from apps.accounts.models import SetorCatalogo
-        setor_id = request.data.get('setor') or request.data.get('setor_id')
-        if not setor_id:
-            raise DRFValidationError({'setor': ['Campo obrigatório.']})
-        setor = SetorCatalogo.objects.filter(pk=setor_id).first()
-        if setor is None:
-            raise NotFound('Setor não encontrado.')
-        return setor
 
 
 class GeekDayDrawViewSet(viewsets.ModelViewSet):
@@ -239,7 +164,12 @@ class GeekDayDrawViewSet(viewsets.ModelViewSet):
             .values_list('usuario_id', flat=True).distinct()
         )
 
-        ids_participantes = ids_que_participam_do_trabalho()
+        # Quem pode ser sorteado = piso de trabalho MENOS quem o gestor tirou da
+        # roleta (RF11). É a mesma conta de `participantes_do_sorteio`, e as
+        # duas precisam concordar: a roleta da tela é montada por esta lista e
+        # o sorteio do servidor sai da outra.
+        ids_participantes = (set(ids_que_participam_do_trabalho())
+                             - set(ids_excluidos_do_geekday()))
 
         # A lista é a UNIÃO de duas perguntas diferentes, e é de propósito:
         #   - quem PODE ser sorteado (participa do trabalho) — vai para a fila
@@ -280,6 +210,80 @@ class GeekDayDrawViewSet(viewsets.ModelViewSet):
 
         serializer = GeekDayUserStatusSerializer(result, many=True)
         return Response(serializer.data)
+
+    def _exigir_gestor(self, request):
+        """Leitura da lista de participação também é só do gestor.
+
+        O gate por método deixa GET passar com `view_geekday` (ver
+        `get_permissions`), e quem só assiste ao ritual não precisa saber quem
+        o gestor tirou da roleta.
+        """
+        if not request.user.has_perm('accounts.manage_geekday'):
+            raise PermissionDenied('Apenas gestores podem ver ou alterar quem participa do Geek Day.')
+
+    def _participantes_base(self, grupo):
+        """Quem poderia estar na roleta pelo piso automático (RF11).
+
+        Ativo, não-admin e com `view_content` — antes do corte do gestor. É a
+        lista que a tela de gestão mostra, com `participa` dizendo se a pessoa
+        está dentro ou fora.
+        """
+        return (usuarios_do_grupo(grupo)
+                .filter(pk__in=ids_que_participam_do_trabalho())
+                .order_by('first_name', 'last_name', 'username'))
+
+    @action(detail=False, methods=['get'])
+    def participantes(self, request):
+        """Lista de quem pode entrar na roleta, com a marca de quem está dentro.
+
+        Só para o gestor (`manage_geekday`). Quem não atende ao piso automático
+        (visitante, inativo, admin) nem aparece: não adianta oferecer uma
+        escolha que o sorteio ignoraria.
+        """
+        self._exigir_gestor(request)
+        grupo = self._grupo_atual()
+        fora = set(ids_excluidos_do_geekday())
+        itens = [{
+            'id': str(u.id),
+            'username': u.username,
+            'first_name': u.first_name,
+            'last_name': u.last_name,
+            'role': u.role,
+            'profile_picture_url': get_profile_picture_url(u, request=request),
+            'participa': u.id not in fora,
+        } for u in self._participantes_base(grupo)]
+        return Response(itens)
+
+    @action(detail=False, methods=['post'], url_path='definir-participacao')
+    def definir_participacao(self, request):
+        """Põe alguém dentro ou fora da roleta. Body: {"usuario_id", "participa"}.
+
+        Só mexe no FUTURO: o histórico de quem já foi sorteado não muda, e quem
+        já foi sorteado no ciclo atual continua na coluna "Já Sorteados" (é o
+        que mantém o desfazer possível).
+
+        Idempotente: pôr fora quem já está fora, ou dentro quem já está dentro,
+        devolve o mesmo estado sem erro.
+        """
+        self._exigir_gestor(request)
+        grupo = self._grupo_atual()
+        usuario_id = request.data.get('usuario_id')
+        participa = request.data.get('participa')
+        if not usuario_id or not isinstance(participa, bool):
+            raise DRFValidationError(
+                {'detail': 'Informe usuario_id e participa (true ou false).'})
+
+        usuario = self._participantes_base(grupo).filter(pk=usuario_id).first() \
+            if str(usuario_id).replace('-', '').isalnum() else None
+        if usuario is None:
+            raise NotFound('Usuário não encontrado entre os participantes possíveis do Geek Day.')
+
+        if participa:
+            GeekDayExcluido.objects.filter(usuario=usuario).delete()
+        else:
+            GeekDayExcluido.objects.get_or_create(
+                usuario=usuario, defaults={'excluido_por': request.user})
+        return Response({'id': str(usuario.id), 'participa': participa})
 
     @action(detail=False, methods=['post'])
     def realizar_sorteio(self, request):

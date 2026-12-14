@@ -1,18 +1,15 @@
-"""O card que atravessa a virada da sprint leva TUDO consigo.
+"""A virada da sprint MOVE o card pendente, e a sprint fechada não muda (RF9).
 
-Quando uma sprint e finalizada, o trabalho pendente e replicado para a sprint
-seguinte. A copia nascia perdendo coisas em silencio: nao ha erro, nao ha log —
-o card simplesmente aparece do outro lado sem os links que alguem anexou.
+Até dezembro/2026 a virada criava uma cópia, e a cada campo novo do `Card` havia
+o risco de ele ficar para trás (foi assim que os links e o score se perderam).
+Movendo, não há o que copiar; o risco passa a ser o inverso: a sprint que fechou
+perder o card. Os dois testes que mais importam aqui comparam TUDO, e não uma
+lista escolhida:
 
-O teste que mais importa aqui NAO e nenhum dos que conferem um campo especifico.
-E o `test_nenhum_campo_novo_escapa_da_replicacao`: ele compara o modelo INTEIRO
-contra o que a replicacao copia, e falha quando alguem acrescenta um campo ao
-`Card` e esquece de decidir se ele atravessa a virada. Foi exatamente assim que
-`links` se perdeu — o campo entrou depois da funcao de replicacao, e nada avisou.
-
-Campos derivados ficam numa lista explicita, e a lista existe para OBRIGAR a
-decisao: para sair do teste, o campo novo precisa aparecer na replicacao ou ser
-declarado aqui como derivado, com o porque.
+- `test_mover_nao_altera_nada_alem_do_projeto_e_da_sprint`: o modelo inteiro e
+  todas as relações reversas, por introspecção;
+- `test_a_sprint_fechada_mostra_o_mesmo_que_mostrava_antes_de_virar`: quadro,
+  contagens e projeto, pela API, antes e depois.
 """
 import datetime as dt
 
@@ -22,429 +19,268 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import SetorCatalogo
+from apps.projects.historico_sprint import cards_que_seguiram, gravar
 from apps.projects.models import (
-    Card, CardAnexo, CardStatus, Project, Sprint,
+    Card, CardAnexo, CardLogEventType, CardScore, CardSprintHistorico, CardStatus,
+    Project, Sprint,
 )
-from apps.projects.services import _replicar_card_para_sprint
+from apps.projects.services import finalizar_sprint_replicacao, reancorar_card_na_sprint
 
 User = get_user_model()
 
-# Campos que NAO devem ser copiados, e a razao de cada um. Mexer aqui e uma
-# decisao de produto, nao um detalhe: tirar um campo desta lista sem po-lo na
-# replicacao faz o dado sumir na virada da sprint.
-DERIVADOS = {
-    # Recalculado pelo `save()` a partir do projeto novo.
-    'setor',
-    # `auto_now`.
-    'updated_at',
-    # A copia NAO esta finalizada: ela existe justamente porque o trabalho
-    # continua. O signal preenche quando ela for concluida de verdade.
-    'finalizado_em',
-    # Metricas de tempo, derivadas de `data_inicio` -> `finalizado_em`. Como
-    # `data_inicio` atravessa, o calculo na conclusao ja cobre o periodo inteiro;
-    # copiar o valor antigo contaria o mesmo tempo duas vezes.
-    'segundos_corridos_desenvolvimento',
-    'dias_uteis_desenvolvimento',
-    'minutos_uteis_desenvolvimento',
-}
+# O que a virada tem licença para mudar no card. `data_inicio` entra à parte:
+# card que ainda está em "A Desenvolver" não a tem.
+MUDA_NA_VIRADA = {'projeto', 'sprint', 'updated_at'}
 
 
-class ReplicacaoDeCardEntreSprintsTests(APITestCase):
+class ViradaDeSprintTests(APITestCase):
 
     def setUp(self):
         self.admin = User.objects.create_user(
-            username='admin_repl', email='admin.repl@example.com',
+            username='admin_virada', email='admin.virada@example.com',
             password='x' * 12, role='admin', is_superuser=True, is_staff=True)
         self.dev = User.objects.create_user(
-            username='dev_repl', email='dev.repl@example.com',
+            username='dev_virada', email='dev.virada@example.com',
             password='x' * 12, role='desenvolvedor')
-        self.setor = SetorCatalogo.objects.create(
-            codename='setor_repl', nome='Replicacao')
-        self.outro_setor = SetorCatalogo.objects.create(
-            codename='setor_convidado', nome='Convidado')
+        self.setor = SetorCatalogo.objects.create(codename='setor_virada', nome='Virada')
+        self.convidado = SetorCatalogo.objects.create(codename='setor_visita', nome='Visita')
 
         agora = timezone.now()
-        self.sprint_velha = Sprint.objects.create(
+        self.velha = Sprint.objects.create(
             nome='Sprint que encerra', data_inicio=agora - dt.timedelta(days=10),
-            fechamento_em=agora - dt.timedelta(days=1), duracao_dias=9,
+            fechamento_em=agora - dt.timedelta(minutes=5), duracao_dias=9,
             supervisor=self.admin, setor=self.setor)
-        self.sprint_nova = Sprint.objects.create(
-            nome='Sprint seguinte', data_inicio=agora - dt.timedelta(hours=1),
+        self.nova = Sprint.objects.create(
+            nome='Sprint seguinte', data_inicio=agora - dt.timedelta(minutes=1),
             fechamento_em=agora + dt.timedelta(days=7), duracao_dias=8,
             supervisor=self.admin, setor=self.setor)
-
-        self.projeto_velho = Project.objects.create(
-            nome='Projeto', sprint=self.sprint_velha, setor=self.setor)
-        self.projeto_novo = Project.objects.create(
-            nome='Projeto', sprint=self.sprint_nova, setor=self.setor)
+        self.projeto = Project.objects.create(nome='Projeto', sprint=self.velha, setor=self.setor)
+        self.client.force_authenticate(self.admin)
 
     def _card(self, **extra):
         campos = dict(
-            nome='Card que atravessa', descricao='segue na proxima sprint',
-            projeto=self.projeto_velho, status=CardStatus.EM_DESENVOLVIMENTO,
+            nome='Card que atravessa', descricao='segue na próxima sprint',
+            projeto=self.projeto, status=CardStatus.EM_DESENVOLVIMENTO,
             responsavel=self.dev, criado_por=self.admin,
         )
         campos.update(extra)
         return Card.objects.create(**campos)
 
-    def _replicar(self, card):
-        return _replicar_card_para_sprint(
-            card, self.projeto_novo, self.sprint_velha, self.sprint_nova,
-            usuario_fechamento=self.admin,
-        )
+    def _virar(self):
+        return finalizar_sprint_replicacao(self.velha, criado_por_user=self.admin)
 
-    # -- o que foi relatado ----------------------------------------------
+    def _retrato(self, card):
+        """Todos os campos e a contagem de cada relação do card."""
+        card = Card.objects.get(pk=card.pk)
+        campos, relacoes = {}, {}
+        for f in Card._meta.get_fields():
+            if f.many_to_many and not f.auto_created:
+                campos[f.name] = sorted(getattr(card, f.name).values_list('pk', flat=True))
+            elif f.concrete:
+                campos[f.name] = getattr(card, f.attname)
+            else:
+                modelo = f.related_model
+                relacoes[f.get_accessor_name()] = modelo._default_manager.filter(
+                    **{f.field.name: card}).count()
+        return campos, relacoes
 
-    def test_os_links_atravessam_a_virada(self):
-        """O bug relatado: links anexados ao card ficavam para tras."""
-        links = [
-            {'url': 'https://docs.google.com/spreadsheets/d/abc', 'label': 'Planilha'},
-            {'url': 'https://exemplo.com/prd.pdf', 'label': 'PRD'},
-        ]
-        novo = self._replicar(self._card(links=links))
+    # -- o card é o mesmo ------------------------------------------------
 
-        self.assertEqual(novo.links, links)
-
-    def test_card_sem_links_atravessa_com_lista_vazia(self):
-        """O caso comum: a maioria dos cards nao tem link nenhum.
-
-        Escrevi este teste primeiro com `links=None`, imaginando linhas antigas
-        anteriores ao campo. O banco recusou: `links` e `JSONField(default=list)`
-        e NOT NULL, entao esse estado nao existe. O cenario real e a lista vazia.
-        """
-        novo = self._replicar(self._card())
-        self.assertEqual(novo.links, [])
-
-    # -- anexos ----------------------------------------------------------
-
-    def test_os_anexos_atravessam_apontando_para_o_mesmo_arquivo(self):
-        """A linha e nova; o arquivo em disco e o mesmo.
-
-        Copiar os bytes duplicaria dezenas de megabytes a cada virada de sprint
-        para um conteudo identico.
-        """
-        card = self._card()
-        CardAnexo.objects.create(
-            card=card,
-            arquivo=SimpleUploadedFile('prd.txt', b'conteudo do anexo'),
-            nome_original='prd.txt', tamanho=17, enviado_por=self.dev)
-
-        novo = self._replicar(card)
-
-        self.assertEqual(novo.anexos.count(), 1)
-        copia = novo.anexos.first()
-        original = card.anexos.first()
-        self.assertNotEqual(copia.pk, original.pk, 'a linha deveria ser nova')
-        self.assertEqual(copia.arquivo.name, original.arquivo.name,
-                         'deveria apontar para o MESMO arquivo')
-        self.assertEqual(copia.nome_original, 'prd.txt')
-        self.assertEqual(copia.enviado_por, self.dev)
-
-    def test_o_card_de_origem_mantem_os_anexos(self):
-        """A sprint encerrada e historico; um historico sem o anexo mente."""
-        card = self._card()
-        CardAnexo.objects.create(
-            card=card, arquivo=SimpleUploadedFile('nota.txt', b'x'),
-            nome_original='nota.txt', tamanho=1)
-
-        self._replicar(card)
-
-        self.assertEqual(card.anexos.count(), 1)
-
-    # -- compartilhamento por setor --------------------------------------
-
-    def test_os_setores_compartilhados_atravessam(self):
-        """Sem isto, quem via o card por compartilhamento o perde de vista na
-        virada — e nao ha aviso nenhum de que deixou de enxergar."""
-        card = self._card()
-        card.setores_compartilhados.set([self.outro_setor])
-
-        novo = self._replicar(card)
-
-        self.assertEqual(
-            list(novo.setores_compartilhados.values_list('codename', flat=True)),
-            ['setor_convidado'])
-
-    # -- a trava que pega o proximo campo esquecido ----------------------
-
-    def test_nenhum_campo_novo_escapa_da_replicacao(self):
-        """Compara o modelo INTEIRO contra o que a replicacao copia.
-
-        Este e o teste que importa. Os outros conferem campos que ja sabemos que
-        faltavam; este falha no dia em que alguem acrescentar um campo ao `Card`
-        e nao decidir se ele atravessa a virada da sprint — que foi exatamente
-        como `links` se perdeu.
-
-        Para faze-lo passar ha dois caminhos honestos: copiar o campo na
-        replicacao, ou declara-lo em `DERIVADOS` aqui em cima, com o porque.
-        """
-        import inspect
-        import re
-
-        from apps.projects import services
-
-        fonte = inspect.getsource(services._replicar_card_para_sprint)
-        copiados = set(re.findall(r'^\s{8}(\w+)=', fonte, re.M))
-        copiados |= set(re.findall(r'update\((\w+)=', fonte))
-        copiados |= set(re.findall(r'novo\.(\w+)\.set\(', fonte))
-
-        esquecidos = []
-        for campo in Card._meta.get_fields():
-            if campo.auto_created and not campo.concrete:
-                continue  # relacao reversa, nao e campo do card
-            if not (campo.concrete or campo.many_to_many):
-                continue
-            if campo.name == 'id':
-                continue
-            if campo.name in copiados or campo.name in DERIVADOS:
-                continue
-            esquecidos.append(campo.name)
-
-        self.assertEqual(
-            esquecidos, [],
-            'Campo(s) do Card fora da replicacao de sprint: %s. Copie em '
-            '`_replicar_card_para_sprint` ou declare em DERIVADOS explicando '
-            'por que nao atravessa a virada.' % ', '.join(esquecidos))
-
-    # -- o que ja funcionava, para nao regredir --------------------------
-
-    def test_o_essencial_do_card_continua_atravessando(self):
+    def test_mover_nao_altera_nada_alem_do_projeto_e_da_sprint(self):
         card = self._card(
-            descricao='texto', card_comment='comentario',
-            complexidade_custom_items=[{'nome': 'x'}],
-            gerar_formulario_feedback=True)
+            links=[{'url': 'https://exemplo.com/prd.pdf', 'label': 'PRD'}],
+            card_comment='comentário', gerar_formulario_feedback=True,
+            data_inicio=timezone.now() - dt.timedelta(days=3),
+            data_fim=timezone.now() + dt.timedelta(days=3))
+        card.setores_compartilhados.set([self.convidado])
+        CardAnexo.objects.create(
+            card=card, arquivo=SimpleUploadedFile('prd.txt', b'x'),
+            nome_original='prd.txt', tamanho=1, enviado_por=self.dev)
+        CardScore.objects.create(
+            card=card, score_final=7, setor_solicitante='comercial', criado_por=self.admin)
+        campos_antes, relacoes_antes = self._retrato(card)
 
-        novo = self._replicar(card)
+        resultado = self._virar()
 
-        self.assertEqual(novo.nome, card.nome)
-        self.assertEqual(novo.descricao, 'texto')
-        self.assertEqual(novo.card_comment, 'comentario')
-        self.assertEqual(novo.complexidade_custom_items, [{'nome': 'x'}])
-        self.assertTrue(novo.gerar_formulario_feedback)
-        self.assertEqual(novo.responsavel, self.dev)
-        self.assertEqual(novo.projeto, self.projeto_novo)
-        self.assertEqual(novo.created_at, card.created_at)
-
-
-# O PONTO CEGO DA TRAVA ACIMA. `test_nenhum_campo_novo_escapa_da_replicacao`
-# pula relacoes reversas de proposito ("relacao reversa, nao e campo do card"),
-# e foi exatamente ali que o SCORE se perdeu: um OneToOne que ficava no card da
-# sprint encerrada, fazendo a tela de Score exibir o status congelado no
-# fechamento. Quatro scores apareciam como em desenvolvimento / em homologacao /
-# a desenvolver para trabalho ja entregue.
-#
-# Cada relacao abaixo tem a razao VERIFICADA de nao atravessar. Onde o
-# comportamento e so o atual e nao uma decisao, esta escrito que e.
-RELACOES_QUE_NAO_ATRAVESSAM = {
-    'events': (
-        'Tabela sem uso: 0 linhas na base inteira quando isto foi medido.'
-    ),
-    'weekly_priorities': (
-        'Prioridade e da SEMANA, nao do card. Atravessar faria a prioridade de '
-        'uma semana encerrada reaparecer na seguinte sem ninguem escolher.'
-    ),
-    'pedido_feedback': (
-        'O pedido nasce na CONCLUSAO do card. A copia existe justamente porque '
-        'o trabalho nao terminou, entao nao ha pedido para levar.'
-    ),
-    'pedido_exibido': (
-        'Mesmo motivo de `pedido_feedback` — e a outra ponta do mesmo OneToOne.'
-    ),
-    'reopen_requests': (
-        'Pedido de reabertura e de um card concluido, e card concluido nao e '
-        'replicado. Medido: 0 linhas na base.'
-    ),
-    'due_date_change_requests': (
-        'Pedido resolvido e historico e fica com o card da sprint em que foi '
-        'decidido. Medido na base: 101 aprovados, 9 recusados, ZERO pendentes. '
-        'ATENCAO: se um dia houver pendente, ele fica orfao no card morto. '
-        'Isso e o comportamento atual, nao uma decisao tomada.'
-    ),
-    'pins': (
-        'COMPORTAMENTO ATUAL, NAO DECISAO. O pin e do usuario (tela Meus '
-        'Afazeres). Se um card fixado for replicado, o pin fica no card da '
-        'sprint encerrada e a pessoa passa a acompanhar o card morto: o mesmo '
-        'defeito do score. Medido: 3 pins na base, todos em cards que sao o '
-        'ultimo da propria cadeia, entao HOJE nao ha ninguem afetado.'
-    ),
-}
-
-# Relacoes que ATRAVESSAM, mas por um caminho que a varredura nao reconhece
-# sozinha. Ficam separadas de proposito: por-las no dicionario acima diria que
-# nao atravessam, e seria mentira.
-RELACOES_COBERTAS_INDIRETAMENTE = {
-    'compartilhamentos': (
-        'E a tabela `through` do M2M `setores_compartilhados`, que a replicacao '
-        'copia com `novo.setores_compartilhados.set(...)`. A relacao reversa '
-        'nunca e tocada pelo nome.'
-    ),
-}
-
-
-class ScoreAtravessaAViradaTests(APITestCase):
-    """O score acompanha o TRABALHO, nao a linha de banco daquela semana."""
-
-    def setUp(self):
-        self.admin = User.objects.create_user(
-            username='admin_score_repl', email='admin.score.repl@example.com',
-            password='x' * 12, role='admin', is_superuser=True, is_staff=True)
-        self.setor = SetorCatalogo.objects.create(
-            codename='setor_score_repl', nome='Score Repl')
-
-        agora = timezone.now()
-        self.sprint_velha = Sprint.objects.create(
-            nome='Encerra', data_inicio=agora - dt.timedelta(days=10),
-            fechamento_em=agora - dt.timedelta(days=1), duracao_dias=9,
-            supervisor=self.admin, setor=self.setor)
-        self.sprint_nova = Sprint.objects.create(
-            nome='Seguinte', data_inicio=agora - dt.timedelta(hours=1),
-            fechamento_em=agora + dt.timedelta(days=7), duracao_dias=8,
-            supervisor=self.admin, setor=self.setor)
-        self.projeto_velho = Project.objects.create(
-            nome='Projeto', sprint=self.sprint_velha, setor=self.setor)
-        self.projeto_novo = Project.objects.create(
-            nome='Projeto', sprint=self.sprint_nova, setor=self.setor)
-
-    def _card_com_score(self, nota='7.50'):
-        from decimal import Decimal
-
-        from apps.projects.models import (
-            CardScore, ScoreHistory, ScoreHistoryAction,
-        )
-
-        card = Card.objects.create(
-            nome='Trabalho pontuado', projeto=self.projeto_velho,
-            status=CardStatus.EM_DESENVOLVIMENTO, criado_por=self.admin)
-        score = CardScore.objects.create(
-            card=card, score_final=Decimal(nota), setor_solicitante='comercial',
-            criado_por=self.admin)
-        ScoreHistory.objects.create(
-            card=card, acao=ScoreHistoryAction.choices[0][0],
-            score_final=Decimal(nota), usuario=self.admin)
-        return card, score
-
-    def _replicar(self, card):
-        return _replicar_card_para_sprint(
-            card, self.projeto_novo, self.sprint_velha, self.sprint_nova,
-            usuario_fechamento=self.admin,
-        )
-
-    # -- o defeito relatado ----------------------------------------------
-
-    def test_o_score_acompanha_o_card_na_virada(self):
-        """O caso da tela: score no card novo, nao no da sprint encerrada."""
-        from apps.projects.models import CardScore
-
-        card, score = self._card_com_score()
-        novo = self._replicar(card)
-
-        score.refresh_from_db()
+        campos, relacoes = self._retrato(card)
+        self.assertEqual(resultado['cards_copiados'], 1)
+        self.assertEqual(Card.objects.count(), 1, 'a virada não pode criar card')
         self.assertEqual(
-            score.card_id, novo.id,
-            'o score ficou no card da sprint encerrada')
-        self.assertFalse(
-            CardScore.objects.filter(card=card).exists(),
-            'o score foi COPIADO em vez de movido: a nota apareceria duas '
-            'vezes na tela e contaria duas vezes em qualquer soma')
+            {n for n in campos if campos[n] != campos_antes[n]} - MUDA_NA_VIRADA, set())
+        card.refresh_from_db()
+        self.assertEqual(card.projeto.sprint, self.nova)
+        self.assertEqual(card.sprint, self.nova)
+        # Só entram a linha da transferência na timeline e o registro da sprint.
+        ganhou = {n: relacoes[n] - relacoes_antes[n]
+                  for n in relacoes if relacoes[n] != relacoes_antes[n]}
+        self.assertEqual(ganhou, {'logs': 1, 'historico_sprints': 1})
+        self.assertIn(
+            CardLogEventType.TRANSFERIDO_SPRINT,
+            card.logs.values_list('tipo_evento', flat=True))
 
-    def test_o_status_que_a_tela_mostra_e_o_do_card_vivo(self):
-        """A consequencia visivel, e a razao da reclamacao.
+    def test_card_fechado_fica_na_sprint_mas_tambem_e_registrado(self):
+        feito = self._card(nome='Feito', status=CardStatus.FINALIZADO)
 
-        O card antigo congela em 'em_desenvolvimento' no fechamento. Se o score
-        ficasse nele, a tela de Score mostraria isso para sempre, mesmo depois
-        de o trabalho ser entregue na sprint seguinte.
-        """
-        card, score = self._card_com_score()
-        novo = self._replicar(card)
+        self._virar()
 
-        novo.status = CardStatus.FINALIZADO
-        novo.save(update_fields=['status'])
-
-        score.refresh_from_db()
-        self.assertEqual(score.card.status, CardStatus.FINALIZADO)
+        feito.refresh_from_db()
+        self.assertEqual(feito.sprint, self.velha)
         self.assertEqual(
-            card.status, CardStatus.EM_DESENVOLVIMENTO,
-            'o card da sprint encerrada deve continuar congelado, ele e '
-            'historico')
+            list(CardSprintHistorico.objects.values_list('card_id', 'status')),
+            [(feito.pk, 'finalizado')])
 
-    def test_o_historico_do_score_vai_junto(self):
-        """A coluna Historico do Score sai de `card.score_historico`.
+    # -- a sprint fechada não muda ---------------------------------------
 
-        Deixa-lo atras esvaziaria a coluna no card que passou a carregar o
-        score: o dado existiria, mas em nome de ninguem.
-        """
-        from apps.projects.models import ScoreHistory
+    def _como_a_sprint_aparece(self):
+        sprint = next(
+            s for s in self.client.get('/api/sprints/').json()['results']
+            if str(s['id']) == str(self.velha.pk))
+        pacote = self.client.get(f'/api/sprints/{self.velha.pk}/bundle/').json()
+        projeto = next(p for p in pacote['projects'] if str(p['id']) == str(self.projeto.pk))
+        return {
+            'contagens': {k: v for k, v in sprint.items() if k.startswith('cards_')},
+            'contagens_do_projeto': {k: v for k, v in projeto.items() if k.startswith('cards_')},
+            'quadro': sorted(
+                (str(c['id']), str(c['projeto']), c['status'], str(c['responsavel']), c['data_fim'])
+                for c in pacote['cards']),
+        }
 
-        card, _ = self._card_com_score()
-        novo = self._replicar(card)
+    def _cenario_variado(self):
+        ontem = timezone.now() - dt.timedelta(days=2)
+        self._card(nome='Atrasado', data_fim=ontem)
+        self._card(nome='Parado', status=CardStatus.PARADO_PENDENCIAS)
+        self._card(nome='A fazer', status=CardStatus.A_DESENVOLVER, responsavel=None)
+        self._card(nome='Feito', status=CardStatus.FINALIZADO)
+        self._card(nome='Descartado', status=CardStatus.INVIABILIZADO)
 
-        self.assertEqual(ScoreHistory.objects.filter(card=novo).count(), 1)
-        self.assertEqual(ScoreHistory.objects.filter(card=card).count(), 0)
+    def test_a_sprint_fechada_mostra_o_mesmo_que_mostrava_antes_de_virar(self):
+        self._cenario_variado()
+        antes = self._como_a_sprint_aparece()
 
-    def test_card_sem_score_nao_quebra_a_replicacao(self):
-        """A maioria dos cards nao tem score; o caminho tem de ser silencioso."""
-        from apps.projects.models import CardScore
+        self._virar()
+        # O trabalho segue andando na sprint nova: nada disso é da sprint velha.
+        for card in Card.objects.filter(sprint=self.nova):
+            card.status = CardStatus.FINALIZADO
+            card.responsavel = self.admin
+            card.save()
 
-        card = Card.objects.create(
-            nome='Sem nota', projeto=self.projeto_velho,
-            status=CardStatus.EM_DESENVOLVIMENTO, criado_por=self.admin)
+        self.assertEqual(self._como_a_sprint_aparece(), antes)
 
-        novo = self._replicar(card)
+    def _relatorio(self, modulo, **filtros):
+        from apps.reports.models import ReportJob
 
-        self.assertIsNotNone(novo.pk)
-        self.assertFalse(CardScore.objects.filter(card=novo).exists())
-        self.assertFalse(CardScore.objects.filter(card=card).exists())
+        job = ReportJob(user=self.admin, type=modulo.__name__.rsplit('.', 1)[-1],
+                        format='xlsx', filters=filtros)
+        relatorio = modulo.Report(job)
+        return relatorio.table_rows(relatorio.fetch_data())
 
-    def test_mover_o_score_nao_marca_como_reavaliado(self):
-        """`updated_at` do score nao sobe: mover o ponteiro nao e reavaliar.
+    def test_os_relatorios_da_sprint_fechada_listam_o_mesmo_depois_de_virar(self):
+        from apps.reports.generators import cards, sprint
 
-        Se subisse, a ordenacao da tela (`-updated_at`) colocaria todo card
-        replicado no topo como se alguem tivesse acabado de pontuar.
-        """
-        card, score = self._card_com_score()
-        antes = score.updated_at
+        self._cenario_variado()
 
-        self._replicar(card)
+        def como_saem():
+            return {
+                nome: sorted((l['nome'], l['status']) for l in self._relatorio(modulo, **filtro))
+                for nome, modulo, filtro in (
+                    ('cards', cards, {'sprint_id': self.velha.pk}),
+                    ('cards por status', cards,
+                     {'sprint_ids': [self.velha.pk], 'status': 'parado_pendencias'}),
+                    ('sprint', sprint, {'sprint_id': self.velha.pk}),
+                )
+            }
 
-        score.refresh_from_db()
-        self.assertEqual(
-            score.updated_at, antes,
-            'o `update()` virou `save()` em algum lugar e o auto_now disparou')
+        antes = como_saem()
+        self.assertEqual(len(antes['cards']), 5)
 
-    # -- a trava, agora cobrindo o que faltava ---------------------------
+        self._virar()
 
-    def test_nenhuma_relacao_nova_escapa_da_replicacao(self):
-        """O irmao de `test_nenhum_campo_novo_escapa_da_replicacao`.
+        self.assertEqual(como_saem(), antes)
 
-        Aquele cobre CAMPOS e pula relacoes reversas de proposito. Este cobre as
-        relacoes reversas, que e onde o score se perdeu. Para passar, a relacao
-        nova precisa ser tratada na replicacao ou declarada em
-        `RELACOES_QUE_NAO_ATRAVESSAM` com a razao.
-        """
-        import inspect
+    def test_so_o_retrato_vem_marcado_e_sem_pontuacao(self):
+        card = self._card()
+        CardScore.objects.create(
+            card=card, score_final=7, setor_solicitante='comercial', criado_por=self.admin)
+        self._virar()
 
-        from apps.projects import services
+        velha = self.client.get(f'/api/sprints/{self.velha.pk}/bundle/').json()['cards']
+        nova = self.client.get(f'/api/sprints/{self.nova.pk}/bundle/').json()['cards']
 
-        fonte = inspect.getsource(services)
-        esquecidas = []
-        for rel in Card._meta.get_fields():
-            if not (rel.auto_created and not rel.concrete):
-                continue  # campo do card, coberto pelo outro teste
-            nome = rel.get_accessor_name()
-            if nome in RELACOES_QUE_NAO_ATRAVESSAM:
-                continue
-            if nome in RELACOES_COBERTAS_INDIRETAMENTE:
-                continue
-            # Tratada na replicacao? O accessor ou o modelo tem de aparecer em
-            # services.py.
-            modelo = rel.related_model.__name__
-            if ('origem.' + nome) in fonte or (modelo + '.objects') in fonte:
-                continue
-            esquecidas.append(nome + ' (' + modelo + ')')
+        self.assertEqual([(c['seguiu_para'], c['score_final']) for c in velha],
+                         [('Sprint seguinte', None)])
+        self.assertEqual([c['seguiu_para'] for c in nova], [None])
+        self.assertIsNotNone(nova[0]['score_final'])
 
-        self.assertEqual(
-            esquecidas, [],
-            'Relacao(oes) do Card fora da replicacao de sprint: %s. Trate em '
-            '`_replicar_card_para_sprint` ou declare em '
-            '`RELACOES_QUE_NAO_ATRAVESSAM` explicando por que nao atravessa.'
-            % ', '.join(esquecidas))
+    def test_lista_do_projeto_so_traz_o_retrato_quando_pedida(self):
+        self._card()
+        self._virar()
+        base = f'/api/cards/?projeto={self.projeto.pk}'
+
+        self.assertEqual(self.client.get(base).json()['results'], [])
+        com = self.client.get(base + '&incluir_passagens=1').json()['results']
+        self.assertEqual([c['seguiu_para'] for c in com], ['Sprint seguinte'])
+
+    def test_o_retrato_nao_se_grava(self):
+        """Um `save()` no retrato devolveria o card para a sprint velha."""
+        self._card()
+        self._virar()
+
+        retrato, = cards_que_seguiram(Card.objects.all(), sprint_id=self.velha.pk)
+
+        with self.assertRaises(RuntimeError):
+            retrato.save()
+
+    def test_reabrir_um_concluido_nao_o_tira_da_sprint_em_que_concluiu(self):
+        card = self._card(status=CardStatus.FINALIZADO)
+        self._virar()
+        card.refresh_from_db()
+
+        reancorar_card_na_sprint(card, self.nova)
+        card.status = CardStatus.A_DESENVOLVER
+        card.save()
+
+        retrato, = cards_que_seguiram(Card.objects.all(), sprint_id=self.velha.pk)
+        self.assertEqual(retrato.status, CardStatus.FINALIZADO)
+
+    def test_reabrir_de_sprint_fechada_sem_virada_tambem_registra(self):
+        card = self._card(status=CardStatus.FINALIZADO)
+        Sprint.objects.filter(pk=self.velha.pk).update(finalizada=True)
+        card = Card.objects.get(pk=card.pk)
+
+        reancorar_card_na_sprint(card, self.nova)
+        card.save()
+
+        self.assertEqual(CardSprintHistorico.objects.get().sprint, self.velha)
+
+    def test_refazer_o_historico_antigo_nao_apaga_o_que_a_virada_registrou(self):
+        self._card()
+        self._virar()
+
+        gravar([])
+
+        self.assertEqual(CardSprintHistorico.objects.count(), 1)
+
+    def test_o_card_mostra_as_sprints_por_onde_passou(self):
+        card = self._card()
+        self._virar()
+
+        itens = self.client.get(f'/api/cards/{card.pk}/historico-sprints/').json()
+
+        self.assertEqual([(i['sprint'], i['atual'], i['aberta_aqui']) for i in itens],
+                         [('Sprint que encerra', False, False), ('Sprint seguinte', True, True)])
+
+    # -- o que já acompanhava o trabalho ---------------------------------
+
+    def test_a_coluna_personalizada_vai_junto_com_o_card(self):
+        from apps.projects.models import KanbanStage, ProjectKanbanStageConfig
+
+        etapa = KanbanStage.objects.create(key='em_revisao', label='Em revisão', projeto=self.projeto)
+        ProjectKanbanStageConfig.objects.create(project=self.projeto, stage=etapa, order=2)
+        card = self._card(status='em_revisao')
+
+        self._virar()
+
+        card.refresh_from_db()
+        self.assertEqual(card.status, 'em_revisao')
+        self.assertTrue(ProjectKanbanStageConfig.objects.filter(
+            project=card.projeto, stage__key='em_revisao').exists())

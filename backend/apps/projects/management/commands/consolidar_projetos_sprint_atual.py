@@ -165,7 +165,8 @@ class Command(BaseCommand):
                 canonical = Project.objects.select_for_update().get(pk=to_id)
                 other = Project.objects.select_for_update().get(pk=from_id)
                 merge_project_kanban_into(canonical, other)
-                updated = Card.objects.filter(projeto_id=from_id).update(projeto_id=to_id)
+                updated = Card.objects.filter(projeto_id=from_id).update(
+                    projeto_id=to_id, sprint_id=canonical.sprint_id)
                 self.stdout.write(f"MOV: projeto {from_id} -> {to_id} | cards atualizados: {updated}")
 
             # Deletes (somente se ainda estiverem sem cards depois dos moves)

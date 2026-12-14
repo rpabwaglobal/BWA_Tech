@@ -68,11 +68,11 @@ class Report(BaseReport):
                 continue
 
         cards_qs = (
-            self.cards_visiveis().select_related('projeto', 'responsavel', 'projeto__sprint')
+            self.cards_visiveis().select_related('projeto', 'responsavel', 'sprint')
             .filter(projeto__arquivado=False, projeto__is_system=False)
         )
         if sprint_ids:
-            cards_qs = cards_qs.filter(projeto__sprint_id__in=sprint_ids)
+            cards_qs = cards_qs.filter(sprint_id__in=sprint_ids)
 
         closed_qs = cards_qs.filter(status=CLOSED_STATUS, finalizado_em__isnull=False)
         # Tipo de data do filtro: default 'delivered' aqui (relatório é sobre
@@ -127,7 +127,7 @@ class Report(BaseReport):
         self.set_progress(60, 'Calculando throughput por sprint...')
         cards_by_sprint: dict[int, int] = {}
         for c in closed_cards:
-            sid = c.projeto.sprint_id if c.projeto_id else None
+            sid = c.sprint_id if c.projeto_id else None
             if not sid:
                 continue
             cards_by_sprint[sid] = cards_by_sprint.get(sid, 0) + 1

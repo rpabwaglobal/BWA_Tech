@@ -87,7 +87,7 @@ const OPCOES_DE_CRIACAO = [
     Icone: CalendarClock,
     titulo: 'Solicitar ajuste de data',
     descricao:
-      'Pedir uma nova data de entrega para um card que já existe. A data só muda depois que alguém com permissão aprova.',
+      'Pedir um novo prazo de entrega para um card que já existe. O prazo só muda depois que alguém com permissão aprova.',
   },
   {
     chave: 'reabertura' as const,

@@ -38,7 +38,7 @@ Dois objetivos secundários vieram junto e moldaram o produto:
 - **Score**: fórmula configurável que atribui valor a um card entregue.
 - **Relatórios**: oito tipos, em quatro formatos, filtrados por sprint ou por período.
 - **Métricas**: painéis de entrega, tempo e distribuição de trabalho.
-- **Geek Day**: sorteio interno por grupo de setores.
+- **Geek Day**: sorteio interno com **uma única fila** para todos; quem tem `manage_geekday` escolhe quem participa. *(Mudou em dez/2026, ainda não lançado: antes havia um grupo por setor.)*
 - **Demandas e Sugestões**: fila de pedidos que ainda não são trabalho, com aceite e recusa.
 - **Gestão de acesso**: usuários, cargos criados sob demanda, permissões granulares e setores.
 
@@ -134,15 +134,25 @@ O detalhamento e os porquês estão em [`../02. Desenvolvimento/Arquitetura e De
 - **Uma sprint em andamento por setor** — mas o setor pode ter várias planejadas na fila. A regra compara **janelas de tempo**, não "está ativa agora".
 - Sprint sem setor no pedido herda o setor primário de quem cria; se essa pessoa não tem setor, a criação é **recusada** em vez de cair no balde padrão.
 - **Fecha sozinha por data.** O agendamento é feito na gravação; há uma varredura a cada 5 minutos como rede de segurança, e um comando no deploy que reagenda o que ficou órfão.
-- Ao fechar, o trabalho pendente é **replicado** para a sprint de destino — sempre do mesmo setor.
+- Ao fechar, o trabalho pendente **segue** para a sprint de destino — sempre do mesmo setor. *(Mudou em dez/2026, ainda não lançado: antes o card era copiado.)*
 
-### O que o card leva na virada da sprint
+### O card na virada da sprint *(mudou em dez/2026, ainda não lançado)*
 
-Leva nome, descrição, script, área, tipo, responsável, autor, status, prioridade, datas, complexidade, comentário, **links**, **anexos** (nova linha apontando para o mesmo arquivo), compartilhamentos e **a timeline inteira**, com as datas originais preservadas.
+**O card é um só.** O pendente é **movido** para a sprint de destino, com o mesmo número: timeline, comentários, links, anexos, compartilhamentos, pontuação, itens fixados e pedidos de mudança de data continuam nele. Antes a virada criava uma cópia, e cada relação nova do card podia ficar para trás sem aviso.
 
-**Não leva**, de propósito: o setor (é recalculado a partir do projeto novo), o instante de conclusão (a cópia existe justamente porque o trabalho não acabou) e as três métricas de tempo — que são derivadas do início até a conclusão, e copiar o valor velho contaria o mesmo tempo duas vezes.
+**A sprint fechada não muda.** No fechamento o sistema registra, de cada card, o status, o responsável, a prioridade e as datas. A sprint encerrada continua mostrando e contando quem passou por ela, no estado em que saiu, só para leitura. O card guarda o histórico das sprints por onde passou.
+
+**Entregas não mudam.** A entrega conta na sprint em que o card está quando é concluído; quem seguiu adiante não tinha sido concluído, então não há contagem em dobro. Reabrir um card concluído o leva para a sprint em andamento, e o registro da sprint em que concluiu permanece.
+
+**Consequência:** telas que apontam para o card (por exemplo, prioridades de semanas passadas) mostram o estado **atual** dele, e não mais o de uma cópia parada.
+
+**As cópias antigas continuam como estão.** O histórico delas é reconstruído por um comando (ver o Runbook), que deduz quais linhas eram o mesmo card por timeline ou anexo em comum, data de criação, nome com descrição, ou confirmação manual. Juntá-las numa linha só ainda não foi feito.
 
 **As colunas acompanham.** Etapa global é reaproveitada; etapa personalizada do projeto é **clonada com a mesma chave**. Sem isso, o projeto novo nascia com as seis etapas padrão e **todo card em etapa personalizada sumia da tela** — sem erro e sem log.
+
+### Donos do projeto *(dez/2026, ainda não lançado)*
+
+Cada projeto pode ter um **Dono** e um **Segundo dono**, pessoas diferentes, definidos por quem tem `manage_donos_projeto` (supervisor e administrador). Os donos acompanham o projeto na virada. Projetos internos do sistema ficam sem dono.
 
 ### Card
 
@@ -150,6 +160,22 @@ Leva nome, descrição, script, área, tipo, responsável, autor, status, priori
 - Mover para etapas adiante exige dados obrigatórios preenchidos — a tela avisa antes, apontando o campo que falta.
 - **Atraso é derivado**, nunca gravado: guardado, estaria errado no dia seguinte.
 - Pendência tem motivo escrito, e é o motivo que aparece no Daily Mode. Ele vive no histórico do card.
+
+#### Campos novos do card *(PRD de dez/2026 — implementado, ainda não lançado)*
+
+- **Prioridade, Área e Tipo** têm listas novas (Prioridade: Urgente, Prioridade BWA, Melhoria com Ganho, Demais Pedidos; Área: RPA, Consulta, Painel, Sistema, Especialista, Automação; Tipo: 14 valores, com *Análise/Teste/Qualidade*). **Os valores antigos continuam gravados** nos cards que já existem, e **nenhum card é reclassificado automaticamente**: a API só aceita escolher valor da lista atual, e card antigo é atualizado por quem o desenvolve.
+- **Solicitante** e **Contato** vêm do Portal BWA. Solicitante tem dois grupos: *Gestão* (só "Transformação Digital", fixo — não é setor do Portal, é subdivisão interna de Tecnologia) e *Setores* (os do Portal, com nome em maiúscula só na inicial, salvo siglas como TIC e BPO). Contato é qualquer colaborador ativo do Portal. O card guarda o **identificador e o nome** escolhidos, então continua legível se o Portal mudar. O setor de sistema "Monitoramento de Feedbacks" **não aparece** na lista (ele não existe no Portal).
+- **Datas previstas** (início e fim; fim não pode ser antes do início — constraint no banco) e **Prazo para o Solicitante** são opcionais. O prazo só é alterado depois de salvo por quem tem `edit_prazo_solicitante` (cargo supervisor; admin recebe pelo backend). Na criação qualquer um o preenche.
+- **Quando os campos são exigidos.** Card **novo**, criado por uma pessoa: sempre. Card **existente**: só ao ser salvo numa etapa de trabalho (Em Desenvolvimento, Parado por Pendências, Em Homologação). A Desenvolver, Finalizado e Inviabilizado não exigem. **Cards de projeto de sistema** (`is_system`: fluxo de feedback, Sugestões) são isentos, porque não há uma pessoa para escolher o solicitante. A isenção segue o projeto onde o card está: ao ser levado a um projeto normal, a regra comum passa a valer.
+- **Inviabilizar exige motivo.** Mover um card para Inviabilizado pede um motivo, que vai para o log. Em movimentação **em massa** (remover uma coluna movendo os cards, ou `kanban-config/move-cards`) o motivo é **único para o lote** e vale para todos os cards. Projeto de sistema é isento.
+
+#### Log de mudanças do card *(ainda não lançado)*
+
+- Toda alteração de campo do card grava **uma linha**: quando, quem, campo, valor anterior e novo, tipo de data (real ou prevista), ação, motivo e quem aprovou. A linha é gravada **na mesma transação** da mudança: se uma falhar, nenhuma é gravada.
+- **Imutável**: não se edita nem se apaga, nem pelo `/admin`, nem por SQL — há um gatilho no banco. O log guarda o número **e o nome** do card e do usuário, para sobreviver à exclusão dos dois.
+- Só quem tem `view_card_log` lê (cargo supervisor; admin pelo backend). **Não há tela própria**: o PRD manda mostrá-lo ao abrir o card na futura Tela de cards (RF7). Hoje só existe a rota `GET /api/cards/<id>/log-mudancas/`.
+- O histórico antigo foi importado com a ação "Histórico importado". **A Timeline do card ainda lê a tabela antiga (`CardLog`)**, que continua sendo escrita; trocá-la para o log novo ficou para depois, porque o texto que ela mostra vem de lá.
+- **O que não gera linha**: escritas em massa que não passam pelo `save()` do card. Foram cobertas a movimentação em massa do kanban e a desatribuição por conta desativada; **ficam de fora** o fluxo de feedback (status de cards de sistema), os comandos de manutenção e a mudança de setor em massa.
 
 ### Prazo: entregue no prazo ou fora dele
 
@@ -206,6 +232,18 @@ porque o prazo realmente passou. Não é defeito da comparação, é o dado.
 - **Da semana**: definidas por quem supervisiona, com horário-limite configurável e fechamento da semana.
 - **Do dia**: derivadas em tempo de consulta do que está em andamento nas sprints ativas, mais o que foi finalizado hoje. Não há nada persistido de "prioridade do dia".
 - **Daily Mode**: existe só na aba do dia, conduz uma pessoa por vez e não sobrevive a sair da tela — é estado de uma reunião, não preferência.
+
+### Avisos de prazo do card
+
+- Quatro tipos de aviso, por card: vence em 24 h, em 1 h, em 10 min (cada um dispara numa janela de ±10 min e uma vez por card) e **atrasado**. Vão ao responsável e ao gerente do projeto; cada pessoa liga ou desliga cada tipo nas preferências.
+- **Só cards de sprint ativa** geram aviso. Antes (corrigido em dez/2026, ainda não lançado) a tarefa varria cards de **todas** as sprints e o aviso de atraso era refeito a cada 2 horas: na base de produção de 09/12/2026 havia **239.164** avisos de atraso não lidos, um mesmo card chegou a **3.128**, e 195 dos 201 cards atrasados estavam em sprint já finalizada. Agora o aviso de atraso sai **no máximo uma vez por dia** por card.
+- A migração `projects.0069` marcou como **lidos** (não apagou) os avisos de prazo de cards de sprint finalizada. No banco local, partindo da cópia de produção, restaram 177 não lidos.
+- **Quem desligar o worker perde a janela:** se o Celery ficar parado durante os ±10 min, o aviso daquele momento não é recuperado.
+
+### Geek Day
+
+- Uma única fila e um único ciclo para todos. Quem tem `manage_geekday` escolhe, pelo botão *Quem participa*, quem **não** entra na roleta; o padrão continua sendo ativo, não-admin e com `view_content`. Tirar alguém vale para os próximos sorteios e **não muda o histórico**.
+- A unificação moveu o setor Tecnologia para o grupo Geek Day e levou os sorteios dele para o ciclo corrente, mantendo as datas. A API de grupos ficou **só de leitura**.
 
 ### Feedback pós-entrega
 
@@ -291,8 +329,8 @@ Em [`Criterios de Aceite.md`](Criterios%20de%20Aceite.md).
 | `permission_classes` em `@action` substituindo a da classe | Cinco endpoints aceitam `view_metrics` sem o piso de leitura | **Aberto** |
 | `/api/suggestions/` sem piso de leitura | Qualquer autenticado lê e escreve sugestões | **Aberto** |
 | Acoplamento por nome literal de projeto | Renomear no admin cala notificações em silêncio | **Aberto** |
-| Frontend sem teste | Regressão de interface só aparece em produção | **Aberto** |
-| `db` e `redis` sem `restart:` | Reboot da VPS sobe o backend sem banco | **Aberto** |
+| Frontend sem teste de tela | Só a lógica pura é testada (`vitest`); regressão de interface só aparece em produção | **Aberto** |
+| Log de mudanças não cobre toda escrita em massa | Feedbacks, comandos de manutenção e mudança de setor em massa alteram cards sem deixar linha | **Aberto**, registrado em Arquitetura §12 |
 
 ## 11. Observabilidade
 

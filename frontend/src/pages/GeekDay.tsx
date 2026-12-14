@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import confetti from 'canvas-confetti';
 import { useAuth } from '@/context/AuthContext';
 import { hasPermission } from '@/lib/permissions';
@@ -7,19 +7,18 @@ import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { FilterSelect } from '@/components/ui/filter-select';
-import { chipStyle } from '@/lib/catalog-style';
-import { userService, participaDoTrabalho, type CatalogItem } from '@/services/userService';
+import { Checkbox } from '@/components/ui/checkbox';
+import { participaDoTrabalho } from '@/services/userService';
 import {
   geekdayService,
   geekdayGrupoService,
   type GeekDayUserStatus,
   type GeekDayDraw,
   type GeekDayGrupo,
+  type GeekDayParticipante,
 } from '@/services/geekdayService';
 import {
-  AlertTriangle, Check, Loader2, Plus, RotateCcw, Settings2, Trash2, Trophy, Users,
+  Check, Loader2, RotateCcw, Settings2, Trophy, Users,
 } from 'lucide-react';
 import { formatDate } from '@/lib/dateUtils';
 import { cn } from '@/lib/utils';
@@ -53,9 +52,6 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { TelaComCarregamento } from '@/components/TelaComCarregamento';
 
-/** Cor de fallback dos chips de setor — mesma dos diálogos de setores. */
-const COR_SETOR_PADRAO = '#94a3b8';
-
 /** Mensagem de erro vinda da API. O backend do Geek Day já responde em
  * português (`detail` ou erro de campo); o fallback só entra quando a falha é
  * de rede e não há corpo nenhum para mostrar. */
@@ -70,392 +66,163 @@ function extractApiError(err: unknown, fallback: string): string {
   return fallback;
 }
 
-function SetorChip({ nome, cor }: { nome: string; cor?: string | null }) {
-  return (
-    <span
-      className="inline-flex items-center rounded-full border px-[10px] py-[2px] text-xs font-medium"
-      style={chipStyle(cor || COR_SETOR_PADRAO)}
-    >
-      {nome}
-    </span>
-  );
-}
-
-function Caixa({ checked }: { checked: boolean }) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded-[3px] border transition-colors',
-        checked
-          ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-white'
-          : 'border-[var(--color-border)] bg-[var(--color-background)]',
-      )}
-    >
-      {checked && <Check className="h-[12px] w-[12px]" strokeWidth={3} />}
-    </span>
-  );
-}
-
-type GerenciarGruposDialogProps = {
+type QuemParticipaDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Propaga a lista atualizada para a tela (seletor e cabeçalho) a cada
-   * alteração, para o gestor ver o efeito sem fechar o diálogo. */
-  onChanged: (grupos: GeekDayGrupo[]) => void;
+  /** Avisa a tela a cada mudança, para a roleta e as listas atualizarem sem
+   * o gestor precisar fechar o diálogo. */
+  onChanged: () => void;
 };
 
 /**
- * Administração dos grupos de Geek Day: criar, renomear, juntar/separar
- * setores e excluir grupo sem histórico.
+ * Escolha de quem entra na roleta do Geek Day (RF11).
+ *
+ * A lista do Geek Day é única; o piso automático (ativo, não-admin, com acesso
+ * a sprints e cards) já filtra quem PODE ser sorteado. Este diálogo é o corte
+ * do gestor por cima: desmarcar alguém tira a pessoa da roleta e da coluna de
+ * disponíveis, sem apagar o que ela já apresentou. Pessoa nova entra marcada —
+ * é a lista de EXCLUÍDOS que fica guardada, para esquecer de incluir alguém
+ * nunca ser um erro silencioso.
  *
  * Vive num diálogo, e não na própria tela, porque a tela do sorteio ocupa a
- * altura toda com a roleta e as duas listas — encaixar um CRUD ali empurraria
- * a roleta para fora da dobra. Quem abre precisa de `manage_geekday`; o
- * endpoint também exige.
+ * altura toda com a roleta e as duas listas. Exige `manage_geekday`; o
+ * endpoint também.
  */
-function GerenciarGruposDialog({ open, onOpenChange, onChanged }: GerenciarGruposDialogProps) {
-  const [grupos, setGrupos] = useState<GeekDayGrupo[]>([]);
-  const [setores, setSetores] = useState<CatalogItem[]>([]);
-  const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
+function QuemParticipaDialog({ open, onOpenChange, onChanged }: QuemParticipaDialogProps) {
+  const [pessoas, setPessoas] = useState<GeekDayParticipante[]>([]);
   const [loading, setLoading] = useState(true);
-  const [salvando, setSalvando] = useState(false);
+  /** Ids com a chamada em andamento: trava só a linha mexida, não o diálogo. */
+  const [salvando, setSalvando] = useState<Set<string>>(new Set());
   const [erro, setErro] = useState('');
-  const [novoNome, setNovoNome] = useState('');
-  const [nomeEditado, setNomeEditado] = useState('');
-  const [confirmandoExclusao, setConfirmandoExclusao] = useState(false);
+  const [busca, setBusca] = useState('');
 
   useEffect(() => {
     if (!open) return;
     let cancelado = false;
     setLoading(true);
     setErro('');
-    setNovoNome('');
-    setConfirmandoExclusao(false);
+    setBusca('');
     void (async () => {
       try {
-        const [lista, catalogo] = await Promise.all([
-          geekdayGrupoService.listar(),
-          userService.getSetores(),
-        ]);
-        if (cancelado) return;
-        setGrupos(lista);
-        setSetores(catalogo);
-        setSelecionadoId((prev) => (prev != null && lista.some((g) => g.id === prev) ? prev : lista[0]?.id ?? null));
+        const lista = await geekdayService.getParticipantes();
+        if (!cancelado) setPessoas(lista);
       } catch (err) {
-        if (!cancelado) setErro(extractApiError(err, 'Não foi possível carregar os grupos do Geek Day.'));
+        if (!cancelado) setErro(extractApiError(err, 'Não foi possível carregar a lista de participantes.'));
       } finally {
         if (!cancelado) setLoading(false);
       }
     })();
-    return () => {
-      cancelado = true;
-    };
+    return () => { cancelado = true; };
   }, [open]);
 
-  const selecionado = grupos.find((g) => g.id === selecionadoId) ?? null;
-
-  // O nome do campo acompanha o grupo escolhido; sem isto, trocar de grupo
-  // deixaria no input o nome do anterior e um "Renomear" enganoso.
-  useEffect(() => {
-    setNomeEditado(grupos.find((g) => g.id === selecionadoId)?.nome ?? '');
-    setConfirmandoExclusao(false);
-  }, [selecionadoId, grupos]);
-
-  /** Setor -> id do grupo dono. Um setor pertence a no máximo um grupo (é
-   * UNIQUE no banco), então marcar o dono aqui já explica por que a linha de
-   * um setor ocupado aparece bloqueada. */
-  const donoDoSetor = useMemo(() => {
-    const mapa = new Map<string, number>();
-    for (const g of grupos) for (const s of g.setores_detalhe) mapa.set(String(s.id), g.id);
-    return mapa;
-  }, [grupos]);
-
-  const nomeDoGrupo = (id: number) => grupos.find((g) => g.id === id)?.nome ?? 'outro grupo';
-
-  /** Toda mutação recarrega a lista inteira: remover um setor daqui muda o
-   * mundo lá fora (ele volta a ter grupo próprio), e recompor isso na mão
-   * deixaria a tela mentindo. */
-  const executar = async (
-    acao: () => Promise<void>,
-    fallback: string,
-    depois?: (lista: GeekDayGrupo[]) => void,
-  ) => {
-    setSalvando(true);
+  const alternar = async (pessoa: GeekDayParticipante, participa: boolean) => {
     setErro('');
+    setSalvando((prev) => new Set(prev).add(pessoa.id));
     try {
-      await acao();
-      const lista = await geekdayGrupoService.listar();
-      setGrupos(lista);
-      onChanged(lista);
-      depois?.(lista);
+      await geekdayService.definirParticipacao(pessoa.id, participa);
+      setPessoas((prev) => prev.map((p) => (p.id === pessoa.id ? { ...p, participa } : p)));
+      onChanged();
     } catch (err) {
-      setErro(extractApiError(err, fallback));
+      setErro(extractApiError(err, 'Não foi possível salvar. Tente de novo.'));
     } finally {
-      setSalvando(false);
+      setSalvando((prev) => {
+        const proximo = new Set(prev);
+        proximo.delete(pessoa.id);
+        return proximo;
+      });
     }
   };
 
-  const criar = () => {
-    const nome = novoNome.trim();
-    if (!nome) return;
-    let criadoId: number | null = null;
-    void executar(
-      async () => {
-        criadoId = (await geekdayGrupoService.criar(nome)).id;
-        setNovoNome('');
-      },
-      'Não foi possível criar o grupo.',
-      (lista) => {
-        if (criadoId != null && lista.some((g) => g.id === criadoId)) setSelecionadoId(criadoId);
-      },
-    );
-  };
+  const nomeDe = (p: GeekDayParticipante) =>
+    [p.first_name, p.last_name].filter(Boolean).join(' ') || p.username;
 
-  const renomear = () => {
-    if (!selecionado) return;
-    const nome = nomeEditado.trim();
-    if (!nome || nome === selecionado.nome) return;
-    void executar(
-      () => geekdayGrupoService.renomear(selecionado.id, nome).then(() => undefined),
-      'Não foi possível renomear o grupo.',
-    );
-  };
-
-  const alternarSetor = (setorId: number, jaEstaNoGrupo: boolean) => {
-    if (!selecionado) return;
-    void executar(
-      () => (jaEstaNoGrupo
-        ? geekdayGrupoService.removerSetor(selecionado.id, setorId)
-        : geekdayGrupoService.adicionarSetor(selecionado.id, setorId)
-      ).then(() => undefined),
-      jaEstaNoGrupo
-        ? 'Não foi possível remover o setor do grupo.'
-        : 'Não foi possível adicionar o setor ao grupo.',
-    );
-  };
-
-  const excluir = () => {
-    if (!selecionado) return;
-    void executar(
-      () => geekdayGrupoService.excluir(selecionado.id),
-      'Não foi possível excluir o grupo.',
-      (lista) => {
-        setConfirmandoExclusao(false);
-        setSelecionadoId(lista[0]?.id ?? null);
-      },
-    );
-  };
-
-  const fechar = () => {
-    if (!salvando) onOpenChange(false);
-  };
+  const visiveis = pessoas.filter((p) => {
+    const termo = busca.trim().toLowerCase();
+    return termo === '' || nomeDe(p).toLowerCase().includes(termo) || p.username.toLowerCase().includes(termo);
+  });
+  const dentro = pessoas.filter((p) => p.participa).length;
 
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && fechar()} containerClassName="max-w-3xl">
-      <DialogContent onClose={salvando ? undefined : fechar}>
+    <Dialog open={open} onOpenChange={onOpenChange} containerClassName="max-w-lg">
+      <DialogContent onClose={() => onOpenChange(false)}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Users className="h-5 w-5 text-[var(--color-primary)]" />
-            Grupos do Geek Day
+            Quem participa do sorteio
           </DialogTitle>
           <DialogDescription>
-            Um grupo é o conjunto de setores que sorteia junto e compartilha a mesma fila. Por
-            padrão cada setor é o próprio grupo — junte setores aqui quando eles apresentarem
-            no mesmo Geek Day.
+            Desmarque quem não deve entrar na roleta. Vale para os próximos sorteios — o que
+            a pessoa já apresentou continua no histórico.
           </DialogDescription>
         </DialogHeader>
 
         {loading ? (
           <div className="flex items-center justify-center py-10">
-            <Loader2 className="h-6 w-6 animate-spin text-[var(--color-primary)]" />
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--color-muted-foreground)]" />
           </div>
         ) : (
-          <div className="mt-4 grid gap-4 md:grid-cols-[240px_1fr]">
-            {/* Coluna esquerda: os grupos existentes e a criação de um novo */}
-            <div className="space-y-2">
-              <Label>Grupos ({grupos.length})</Label>
-              <div className="max-h-[280px] overflow-y-auto rounded-md border border-[var(--color-border)]">
-                {grupos.length === 0 ? (
-                  <p className="p-4 text-center text-sm text-[var(--color-muted-foreground)]">
-                    Nenhum grupo ainda.
-                  </p>
-                ) : (
-                  grupos.map((g) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => setSelecionadoId(g.id)}
-                      className={cn(
-                        'block w-full px-3 py-2 text-left transition-colors hover:bg-[var(--color-accent)]',
-                        g.id === selecionadoId ? 'bg-[var(--color-accent)]' : '',
-                      )}
-                    >
-                      <span className="block truncate text-sm font-medium">{g.nome}</span>
-                      <span className="block truncate text-xs text-[var(--color-muted-foreground)]">
-                        {g.setores_detalhe.length === 0
-                          ? 'Sem setores'
-                          : g.setores_detalhe.map((s) => s.nome).join(', ')}
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-              <div className="flex gap-2">
-                <Input
-                  placeholder="Nome do novo grupo"
-                  value={novoNome}
-                  onChange={(e) => setNovoNome(e.target.value)}
-                  disabled={salvando}
-                />
-                <Button
-                  type="button"
-                  className="shrink-0 gap-1.5"
-                  disabled={salvando || !novoNome.trim()}
-                  onClick={criar}
-                >
-                  <Plus className="h-4 w-4" />
-                  Criar
-                </Button>
-              </div>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <Input
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar pessoa..."
+                className="max-w-[240px]"
+              />
+              <span className="text-xs text-[var(--color-muted-foreground)]">
+                {dentro} de {pessoas.length} na roleta
+              </span>
             </div>
 
-            {/* Coluna direita: o grupo escolhido */}
-            {selecionado ? (
-              <div className="space-y-4">
-                <div className="space-y-1.5">
-                  <Label>Nome do grupo</Label>
-                  <div className="flex gap-2">
-                    <Input
-                      value={nomeEditado}
-                      onChange={(e) => setNomeEditado(e.target.value)}
-                      disabled={salvando}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="shrink-0"
-                      disabled={salvando || !nomeEditado.trim() || nomeEditado.trim() === selecionado.nome}
-                      onClick={renomear}
-                    >
-                      Renomear
-                    </Button>
-                  </div>
-                  <p className="text-xs text-[var(--color-muted-foreground)]">
-                    Ciclo atual: {selecionado.current_cycle} — resetar o sorteio deste grupo não
-                    mexe na fila dos outros.
-                  </p>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label>Setores que sorteiam juntos</Label>
-                  <div className="max-h-[240px] overflow-y-auto rounded-md border border-[var(--color-border)]">
-                    {setores.length === 0 ? (
-                      <p className="p-4 text-center text-sm text-[var(--color-muted-foreground)]">
-                        Nenhum setor cadastrado.
-                      </p>
-                    ) : (
-                      setores.map((s) => {
-                        const dono = donoDoSetor.get(String(s.id));
-                        const neste = dono === selecionado.id;
-                        const ocupado = dono != null && !neste;
-                        return (
-                          <button
-                            key={s.id}
-                            type="button"
-                            disabled={salvando || ocupado}
-                            onClick={() => alternarSetor(Number(s.id), neste)}
-                            className={cn(
-                              'flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors',
-                              ocupado
-                                ? 'cursor-not-allowed opacity-60'
-                                : 'hover:bg-[var(--color-accent)]',
-                              neste ? 'bg-[var(--color-accent)]/60' : '',
-                            )}
-                          >
-                            <Caixa checked={neste} />
-                            <span
-                              aria-hidden
-                              className="h-[10px] w-[10px] shrink-0 rounded-full"
-                              style={{ backgroundColor: s.cor || COR_SETOR_PADRAO }}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{s.nome}</span>
-                            {ocupado && (
-                              <span className="shrink-0 text-[11px] text-[var(--color-muted-foreground)]">
-                                no grupo «{nomeDoGrupo(dono)}»
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                  <p className="text-xs text-[var(--color-muted-foreground)]">
-                    Cada setor pertence a um grupo só — para movê-lo, tire-o do grupo atual
-                    primeiro. Setor que sai daqui volta a ter o Geek Day dele.
-                  </p>
-                </div>
-
-                {confirmandoExclusao ? (
-                  <div className="rounded-md border border-[var(--color-destructive)]/40 bg-[var(--color-destructive)]/10 px-3 py-2.5">
-                    <p className="flex items-center gap-1.5 text-sm font-semibold text-[var(--color-destructive)]">
-                      <AlertTriangle className="h-4 w-4" />
-                      Excluir «{selecionado.nome}»?
-                    </p>
-                    <p className="mt-1.5 text-sm leading-snug text-[var(--color-foreground)]">
-                      Só dá para excluir um grupo que ainda não tem sorteio registrado — o
-                      histórico de quem já apresentou não é apagado. Os setores dele voltam a
-                      ter o Geek Day próprio.
-                    </p>
-                    <div className="mt-2.5 flex gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={salvando}
-                        onClick={() => setConfirmandoExclusao(false)}
-                      >
-                        Cancelar
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="sm"
-                        disabled={salvando}
-                        onClick={excluir}
-                      >
-                        {salvando
-                          ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Excluindo...</>
-                          : 'Excluir grupo'}
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="gap-1.5 text-[var(--color-destructive)]"
-                    disabled={salvando}
-                    onClick={() => setConfirmandoExclusao(true)}
+            <div className="max-h-[360px] overflow-y-auto rounded-lg border border-[var(--color-border)] divide-y divide-[var(--color-border)]">
+              {visiveis.length === 0 ? (
+                <p className="p-4 text-center text-sm text-[var(--color-muted-foreground)]">
+                  {pessoas.length === 0
+                    ? 'Ninguém atende aos requisitos para entrar na roleta.'
+                    : 'Ninguém encontrado.'}
+                </p>
+              ) : (
+                visiveis.map((p) => (
+                  <label
+                    key={p.id}
+                    className="flex cursor-pointer items-center gap-3 p-2.5 hover:bg-[var(--color-accent)]"
                   >
-                    <Trash2 className="h-4 w-4" />
-                    Excluir grupo
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <p className="flex items-center justify-center rounded-md border border-dashed border-[var(--color-border)] p-6 text-center text-sm text-[var(--color-muted-foreground)]">
-                Crie um grupo para começar.
-              </p>
-            )}
+                    <Checkbox
+                      checked={p.participa}
+                      disabled={salvando.has(p.id)}
+                      onCheckedChange={(v) => void alternar(p, v)}
+                      aria-label={`${nomeDe(p)} participa do sorteio`}
+                    />
+                    <Avatar className="h-8 w-8">
+                      {p.profile_picture_url ? (
+                        <AvatarImage src={p.profile_picture_url} alt={nomeDe(p)} />
+                      ) : null}
+                      <AvatarFallback className="bg-[var(--color-muted)] text-[var(--color-muted-foreground)] text-xs">
+                        {p.first_name?.charAt(0) || p.username.charAt(0)}
+                      </AvatarFallback>
+                    </Avatar>
+                    <div className="min-w-0 flex-1">
+                      <p className={cn('truncate text-sm font-medium', !p.participa && 'text-[var(--color-muted-foreground)] line-through')}>
+                        {nomeDe(p)}
+                      </p>
+                      <p className="truncate text-xs text-[var(--color-muted-foreground)]">
+                        {getRoleDisplayName(p.role)}
+                      </p>
+                    </div>
+                    {salvando.has(p.id) && (
+                      <Loader2 className="h-4 w-4 animate-spin text-[var(--color-muted-foreground)]" />
+                    )}
+                  </label>
+                ))
+              )}
+            </div>
           </div>
         )}
 
         {erro && <p className="mt-3 text-sm text-[var(--color-destructive)]">{erro}</p>}
 
         <DialogFooter className="mt-6 gap-2 sm:gap-2">
-          <Button type="button" variant="outline" onClick={fechar} disabled={salvando}>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Fechar
           </Button>
         </DialogFooter>
@@ -716,12 +483,10 @@ export default function GeekDay() {
   const [winnerPresentationDate, setWinnerPresentationDate] = useState<string>('');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  /** Grupo do próprio usuário — o Geek Day dele, resolvido pelo setor primário. */
+  /** O grupo do Geek Day. Desde o RF11 é um só para a empresa; a tela só
+   * precisa dele para mostrar o ciclo corrente. */
   const [meuGrupo, setMeuGrupo] = useState<GeekDayGrupo | null>(null);
-  /** Todos os grupos, só para quem pode olhar além do próprio. */
-  const [grupos, setGrupos] = useState<GeekDayGrupo[]>([]);
-  const [grupoSelecionadoId, setGrupoSelecionadoId] = useState<number | null>(null);
-  const [showGruposDialog, setShowGruposDialog] = useState(false);
+  const [showParticipantesDialog, setShowParticipantesDialog] = useState(false);
   const wheelRef = useRef<PrizeWheelRef>(null);
   const confettiFiredRef = useRef(false);
   const winnerAvatarRef = useRef<HTMLDivElement>(null);
@@ -736,11 +501,6 @@ export default function GeekDay() {
   const isGestor = hasPermission(user, 'manage_geekday');
   const canReset = hasPermission(user, 'manage_geekday');
 
-  // Trocar de grupo é o mesmo gate do `?grupo=` no backend: administrar o
-  // ritual OU já enxergar todos os setores. Quem não tem nenhuma das duas vê
-  // apenas o próprio grupo — sem seletor, sem escolha.
-  const podeTrocarGrupo = isGestor || hasPermission(user, 'view_cross_setor');
-
   const sensors = useSensors(
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, {
@@ -748,52 +508,23 @@ export default function GeekDay() {
     })
   );
 
-  /** Grupo que a tela está mostrando: o escolhido no seletor, ou o do usuário. */
-  const grupoExibido = useMemo(
-    () => grupos.find((g) => g.id === grupoSelecionadoId) ?? meuGrupo,
-    [grupos, grupoSelecionadoId, meuGrupo],
-  );
-
-  /** Opções do seletor. Se a listagem falhar (ou vier vazia), ao menos o
-   * próprio grupo aparece — a tela nunca fica sem identificar onde está. */
-  const opcoesGrupo = useMemo(() => {
-    const base = grupos.length > 0 ? grupos : meuGrupo ? [meuGrupo] : [];
-    return base.map((g) => ({ value: String(g.id), label: g.nome }));
-  }, [grupos, meuGrupo]);
-
-  /** Id enviado como `?grupo=` nas chamadas de sorteio. Fica `undefined`
-   * enquanto a tela está no grupo do próprio usuário: sem o parâmetro o
-   * backend resolve exatamente o mesmo grupo e não exige permissão extra de
-   * quem só abre o próprio Geek Day. */
-  const grupoParam = meuGrupo && grupoSelecionadoId != null && grupoSelecionadoId !== meuGrupo.id
-    ? grupoSelecionadoId
-    : undefined;
-
-  /** `meu` cria o grupo do setor do usuário se ainda não existir — é por isso
-   * que a tela sempre tem um grupo para mostrar, mesmo em base nova. */
-  const recarregarGrupos = async () => {
+  /** `meu` devolve o grupo único (e o cria se a base ainda não tem nenhum),
+   * por isso a tela sempre tem ciclo para mostrar. */
+  const recarregarGrupo = async () => {
     try {
-      const [meu, lista] = await Promise.all([
-        geekdayGrupoService.meu(),
-        podeTrocarGrupo ? geekdayGrupoService.listar() : Promise.resolve<GeekDayGrupo[]>([]),
-      ]);
-      setMeuGrupo(meu);
-      setGrupos(lista);
-      // Mantém o grupo que o gestor estava olhando, a menos que ele tenha
-      // deixado de existir (excluído na administração de grupos).
-      setGrupoSelecionadoId((prev) => (prev != null && lista.some((g) => g.id === prev) ? prev : meu.id));
+      setMeuGrupo(await geekdayGrupoService.meu());
     } catch (error: any) {
       console.error('Erro ao carregar o grupo do Geek Day:', error);
     }
   };
 
   useEffect(() => {
-    void recarregarGrupos();
-  }, [podeTrocarGrupo]);
+    void recarregarGrupo();
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, [activeTab, grupoParam]);
+  }, [activeTab]);
 
   // Confetti em tela cheia: dispara sempre que o modal do ganhador abre (com foto ou só iniciais)
   useEffect(() => {
@@ -865,9 +596,7 @@ export default function GeekDay() {
     }, 10000); // Aumentado para 10 segundos para reduzir requisições
 
     return () => clearInterval(interval);
-    // `grupoParam` entra nas dependências para o polling não continuar batendo
-    // no grupo anterior depois que o gestor troca de grupo no seletor.
-  }, [activeTab, dragging, grupoParam]);
+  }, [activeTab, dragging]);
 
   const loadData = async (showLoading = true) => {
     try {
@@ -875,10 +604,10 @@ export default function GeekDay() {
         setLoading(true);
       }
       if (activeTab === 'sorteio') {
-        const usersData = await geekdayService.getUsersStatus(grupoParam);
+        const usersData = await geekdayService.getUsersStatus();
         setUsers(usersData);
       } else {
-        const historicoData = await geekdayService.getHistorico(grupoParam);
+        const historicoData = await geekdayService.getHistorico();
         setHistorico(historicoData);
       }
     } catch (error: any) {
@@ -1017,7 +746,6 @@ export default function GeekDay() {
         String(winner.id),
         'Sorteado pela roleta',
         winnerPresentationDate || null,
-        grupoParam
       );
       console.log('Sorteio confirmado no backend:', resultado);
       
@@ -1034,7 +762,7 @@ export default function GeekDay() {
       await loadData();
       
       // Verificar se o usuário foi atualizado corretamente
-      const updatedUsers = await geekdayService.getUsersStatus(grupoParam);
+      const updatedUsers = await geekdayService.getUsersStatus();
       const updatedUser = updatedUsers.find(u => String(u.id) === String(winnerId));
       console.log('Usuário após recarregar:', updatedUser ? { id: updatedUser.id, ja_sorteado: updatedUser.ja_sorteado } : 'não encontrado');
       
@@ -1058,12 +786,12 @@ export default function GeekDay() {
 
     setResetting(true);
     try {
-      await geekdayService.resetarSorteios(grupoParam);
+      await geekdayService.resetarSorteios();
       setShowResetDialog(false);
       setWinner(null);
-      // O ciclo é do grupo e a tela mostra esse número: recarregar os grupos
-      // evita exibir o ciclo anterior até o próximo refresh.
-      await recarregarGrupos();
+      // A tela mostra o número do ciclo: recarregar o grupo evita exibir o
+      // ciclo anterior até o próximo refresh.
+      await recarregarGrupo();
       loadData();
     } catch (error: any) {
       console.error('Erro ao resetar sorteios:', error);
@@ -1154,11 +882,11 @@ export default function GeekDay() {
       if (isTargetSorted) {
         // Marcar como sorteado
         await geekdayService.marcarComoSorteado(
-          String(draggedUser.id), 'Movido manualmente pelo supervisor', null, grupoParam,
+          String(draggedUser.id), 'Movido manualmente pelo supervisor', null,
         );
       } else if (isTargetAvailable) {
         // Desmarcar como sorteado
-        await geekdayService.desmarcarComoSorteado(String(draggedUser.id), grupoParam);
+        await geekdayService.desmarcarComoSorteado(String(draggedUser.id));
       }
       
       // Atualizar estado local imediatamente para feedback visual
@@ -1215,67 +943,24 @@ export default function GeekDay() {
           <div className="min-w-0">
             <h1 className="text-2xl font-bold text-[var(--color-foreground)]">Geek Day</h1>
             <p className="text-sm text-[var(--color-muted-foreground)] mt-1">
-              {grupoExibido ? (
-                <>
-                  Sorteio do grupo{' '}
-                  <strong className="text-[var(--color-foreground)]">{grupoExibido.nome}</strong>
-                  {' '}— cada grupo tem a própria fila e o próprio ciclo (atual: {grupoExibido.current_cycle}).
-                </>
-              ) : (
-                'Sistema de sorteio para o Geek Day'
-              )}
+              Sorteio único da empresa
+              {meuGrupo ? <> — ciclo atual: {meuGrupo.current_cycle}</> : null}
             </p>
           </div>
 
-          {/* Seletor e administração só para quem pode sair do próprio grupo
-              (`podeTrocarGrupo` já engloba quem tem `manage_geekday`). */}
-          {podeTrocarGrupo && (
-            <div className="flex flex-wrap items-center gap-2">
-              {podeTrocarGrupo && opcoesGrupo.length > 0 && (
-                <FilterSelect
-                  options={opcoesGrupo}
-                  value={grupoSelecionadoId != null ? String(grupoSelecionadoId) : ''}
-                  onChange={(v) => v && setGrupoSelecionadoId(Number(v))}
-                  clearable={false}
-                  className="min-w-[220px]"
-                  placeholder="Grupo do Geek Day"
-                  searchPlaceholder="Buscar grupo..."
-                />
-              )}
-              {isGestor && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-2"
-                  onClick={() => setShowGruposDialog(true)}
-                >
-                  <Settings2 className="h-4 w-4" />
-                  Gerenciar grupos
-                </Button>
-              )}
-            </div>
+          {/* Escolha de quem entra na roleta: só para quem administra o ritual. */}
+          {isGestor && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              onClick={() => setShowParticipantesDialog(true)}
+            >
+              <Settings2 className="h-4 w-4" />
+              Quem participa
+            </Button>
           )}
         </div>
-
-        {/* Quais setores sorteiam juntos neste grupo */}
-        {grupoExibido && (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {grupoExibido.setores_detalhe.length === 0 ? (
-              <span className="text-xs text-[var(--color-muted-foreground)]">
-                Nenhum setor vinculado a este grupo.
-              </span>
-            ) : (
-              grupoExibido.setores_detalhe.map((s) => (
-                <SetorChip key={s.id} nome={s.nome} cor={s.cor} />
-              ))
-            )}
-            {grupoParam != null && (
-              <Badge variant="outline" className="text-[11px]">
-                Você está vendo o Geek Day de outro grupo
-              </Badge>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Tabs */}
@@ -1514,35 +1199,31 @@ export default function GeekDay() {
                   </div>
                 </div>
                   ) : (
-                    /* Grupo sem ninguém: o roster é montado pelo setor PRIMÁRIO
-                       de cada pessoa E pela participação no trabalho, então
-                       grupo sem setor (ou só com quem apenas assiste) não tem
-                       quem sortear. */
+                    /* Ninguém na roleta: o roster é montado pelo piso automático
+                       (ativo, não-admin, com acesso a sprints e cards) menos
+                       quem o gestor tirou em "Quem participa". */
                     <div className="flex flex-col items-center justify-center h-full min-h-0">
                       <div className="w-full max-w-lg h-full max-h-[500px] aspect-square relative rounded-2xl overflow-hidden roulette-wrapper bg-[var(--color-muted)] flex items-center justify-center">
                         {/* Overlay escuro com mensagem */}
                         <div className="absolute inset-0 bg-black/60 rounded-2xl flex items-center justify-center z-10 backdrop-blur-sm">
                           <div className="text-center p-6">
                             <p className="text-white font-semibold text-lg mb-2">
-                              {grupoExibido
-                                ? `O grupo ${grupoExibido.nome} ainda não tem participantes.`
-                                : 'Este grupo ainda não tem participantes.'}
+                              Ainda não há ninguém na roleta.
                             </p>
                             <p className="text-white/80 text-sm mb-4">
-                              Participa do sorteio quem tem um dos setores do grupo como setor
-                              principal e trabalha em sprints, projetos e cards — quem só
-                              assiste ao Geek Day não entra na roleta.
-                              {isGestor && ' Use "Gerenciar grupos" para incluir setores aqui.'}
+                              Participa do sorteio quem trabalha em sprints, projetos e cards
+                              e não foi tirado da roleta — quem só assiste ao Geek Day não entra.
+                              {isGestor && ' Use "Quem participa" para conferir a lista.'}
                             </p>
                             {isGestor && (
                               <Button
                                 variant="default"
                                 size="lg"
-                                onClick={() => setShowGruposDialog(true)}
+                                onClick={() => setShowParticipantesDialog(true)}
                                 className="gap-2 shadow-lg"
                               >
                                 <Settings2 className="h-5 w-5" />
-                                Gerenciar grupos
+                                Quem participa
                               </Button>
                             )}
                           </div>
@@ -1709,9 +1390,8 @@ export default function GeekDay() {
           <DialogHeader>
             <DialogTitle>Resetar Sorteios</DialogTitle>
             <DialogDescription>
-              Abre um novo ciclo{grupoExibido ? <> no grupo <strong className="text-[var(--color-foreground)]">{grupoExibido.nome}</strong></> : null}:
-              todos os participantes dele voltam a poder ser sorteados. A fila dos outros grupos
-              não é tocada e o histórico é preservado.
+              Abre um novo ciclo: todos os participantes voltam a poder ser sorteados.
+              O histórico é preservado.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -1740,28 +1420,14 @@ export default function GeekDay() {
         </DialogContent>
       </Dialog>
 
-      {/* Administração dos grupos — só para quem tem manage_geekday */}
+      {/* Quem entra na roleta — só para quem tem manage_geekday */}
       {isGestor && (
-        <GerenciarGruposDialog
-          open={showGruposDialog}
-          onOpenChange={(aberto) => {
-            setShowGruposDialog(aberto);
-            // Ao fechar, o grupo exibido pode ter mudado de setores (ou ter
-            // sido excluído): revalida a seleção e recarrega o roster, que é
-            // montado a partir dos setores do grupo.
-            if (!aberto) {
-              void recarregarGrupos();
-              void loadData(false);
-            }
-          }}
-          onChanged={(lista) => {
-            setGrupos(lista);
-            setGrupoSelecionadoId((prev) => (
-              prev != null && lista.some((g) => g.id === prev)
-                ? prev
-                : meuGrupo?.id ?? lista[0]?.id ?? null
-            ));
-          }}
+        <QuemParticipaDialog
+          open={showParticipantesDialog}
+          onOpenChange={setShowParticipantesDialog}
+          // A mudança vale na hora: o roster (e portanto a roleta) é remontado
+          // a cada alteração, sem o gestor precisar fechar o diálogo.
+          onChanged={() => void loadData(false)}
         />
       )}
     </TelaComCarregamento>

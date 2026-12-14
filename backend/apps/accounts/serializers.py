@@ -11,7 +11,11 @@ from .models import (
     CARGO_CHOICES_CACHE_KEY, SETOR_CHOICES_CACHE_KEY,
 )
 from .permission_catalog import PERMISSION_CATALOG
-from .permissions import ids_que_participam_do_trabalho, permissoes_por_usuario
+from .permissions import (
+    ids_que_executam_o_trabalho,
+    ids_que_participam_do_trabalho,
+    permissoes_por_usuario,
+)
 from .profile_picture_utils import get_profile_picture_url
 from .image_processing import process_profile_picture
 from .scoping import SETOR_PADRAO_CODENAME, setor_padrao_do_sistema
@@ -149,6 +153,7 @@ class UserSerializer(serializers.ModelSerializer):
     profile_picture_url = serializers.SerializerMethodField(read_only=True)
     permissions = serializers.SerializerMethodField(read_only=True)
     participa_do_trabalho = serializers.SerializerMethodField(read_only=True)
+    executa_o_trabalho = serializers.SerializerMethodField(read_only=True)
 
     def get_profile_picture_url(self, obj):
         return get_profile_picture_url(obj, request=self.context.get('request'))
@@ -296,6 +301,38 @@ class UserSerializer(serializers.ModelSerializer):
             self.__dict__['_cache_ids_participantes'] = ids
         return ids
 
+    def get_executa_o_trabalho(self, obj):
+        """Esta pessoa EXECUTA o trabalho, ou só o supervisiona?
+
+        Irmã mais estreita de `participa_do_trabalho`: participa tem o piso de
+        leitura (`view_content`); executa participa E não supervisiona as
+        prioridades (`manage_weekly_priorities`). É a mesma pergunta que a tela
+        de Prioridades e o painel de "quem está sem card" já respondem no
+        servidor (`ids_que_executam_o_trabalho`); este campo a leva ao frontend
+        para a tela de Pessoas abrir só com quem executa, sem comparar nome de
+        cargo no cliente.
+
+        Visível para TODOS, pelo mesmo motivo de `participa_do_trabalho`:
+        `permissions` vem `[]` para quem não gerencia usuários, então o cliente
+        não consegue decidir sozinho. O que este campo revela é "esta pessoa
+        executa", não O QUE ela pode fazer; não dá para inferir o mapa de poderes
+        dela a partir daqui.
+
+        Mesmo cuidado de N+1 do `participa_do_trabalho`: o conjunto é resolvido
+        UMA vez por serialização.
+        """
+        return obj.pk in self._ids_executores()
+
+    def _ids_executores(self):
+        """Cache por serialização, no `__dict__` da instância (nunca em módulo:
+        quem acabou de ganhar ou perder a permissão de supervisionar tem que
+        aparecer certo já na próxima resposta)."""
+        ids = self.__dict__.get('_cache_ids_executores')
+        if ids is None:
+            ids = ids_que_executam_o_trabalho()
+            self.__dict__['_cache_ids_executores'] = ids
+        return ids
+
     def validate_setor(self, value):
         """Só admin/supervisor podem alterar o setor de um usuário, e nunca o
         próprio (setor é atribuído por quem gerencia, não autoatribuído).
@@ -396,7 +433,7 @@ class UserSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'username', 'email', 'first_name', 'last_name',
             'role', 'role_display', 'setor', 'setor_display', 'setores',
-            'is_active', 'permissions', 'participa_do_trabalho',
+            'is_active', 'permissions', 'participa_do_trabalho', 'executa_o_trabalho',
             'profile_picture_url', 'date_joined',
         ]
         # is_active só é editável via o endpoint dedicado /set-active/ (que

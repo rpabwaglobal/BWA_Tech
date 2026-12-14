@@ -25,7 +25,7 @@ class Report(BaseReport):
     def fetch_data(self) -> dict[str, Any]:
         self.set_progress(10, 'Filtrando cards não-terminados...')
         qs = (
-            self.cards_visiveis().select_related('projeto', 'projeto__sprint', 'responsavel')
+            self.cards_visiveis().select_related('projeto', 'sprint', 'responsavel')
             .filter(projeto__arquivado=False, projeto__is_system=False)
             .exclude(status__in=['finalizado', 'inviabilizado'])
             .order_by('projeto_id', 'data_fim')

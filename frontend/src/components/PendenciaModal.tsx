@@ -17,13 +17,35 @@ interface PendenciaModalProps {
   onClose: () => void;
   onConfirm: (motivo: string) => Promise<void>;
   cardName: string;
+  /**
+   * Textos do pedido de motivo. O padrão é o de "Parado por Pendências"; a ida para
+   * Inviabilizado reaproveita o mesmo diálogo (RF1) trocando só os textos, em vez
+   * de manter uma cópia dele.
+   */
+  textos?: {
+    titulo: string;
+    descricao: (cardName: string) => string;
+    placeholder: string;
+    obrigatorio: string;
+    erroAoSalvar: string;
+  };
 }
+
+const TEXTOS_PENDENCIA = {
+  titulo: 'Motivo da Pendência',
+  descricao: (cardName: string) =>
+    `Descreva o motivo pelo qual o card "${cardName}" está sendo movido para "Parado por Pendências".`,
+  placeholder: 'Descreva o motivo da pendência...',
+  obrigatorio: 'O motivo da pendência é obrigatório.',
+  erroAoSalvar: 'Erro ao salvar pendência. Tente novamente.',
+};
 
 export function PendenciaModal({
   isOpen,
   onClose,
   onConfirm,
   cardName,
+  textos = TEXTOS_PENDENCIA,
 }: PendenciaModalProps) {
   const [motivo, setMotivo] = useState('');
   const [loading, setLoading] = useState(false);
@@ -34,7 +56,7 @@ export function PendenciaModal({
     setError('');
 
     if (!motivo.trim()) {
-      setError('O motivo da pendência é obrigatório.');
+      setError(textos.obrigatorio);
       return;
     }
 
@@ -44,7 +66,7 @@ export function PendenciaModal({
       setMotivo('');
       onClose();
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Erro ao salvar pendência. Tente novamente.');
+      setError(err.response?.data?.detail || textos.erroAoSalvar);
     } finally {
       setLoading(false);
     }
@@ -62,10 +84,8 @@ export function PendenciaModal({
     <Dialog open={isOpen} onOpenChange={handleClose}>
       <DialogContent onClose={handleClose} className="max-w-[500px]">
         <DialogHeader>
-          <DialogTitle>Motivo da Pendência</DialogTitle>
-          <DialogDescription>
-            Descreva o motivo pelo qual o card "{cardName}" está sendo movido para "Parado por Pendências".
-          </DialogDescription>
+          <DialogTitle>{textos.titulo}</DialogTitle>
+          <DialogDescription>{textos.descricao(cardName)}</DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-[16px] mt-[16px]">
@@ -73,7 +93,7 @@ export function PendenciaModal({
             <Label htmlFor="motivo-pendencia">Motivo *</Label>
             <Textarea
               id="motivo-pendencia"
-              placeholder="Descreva o motivo da pendência..."
+              placeholder={textos.placeholder}
               value={motivo}
               onChange={(e) => setMotivo(e.target.value)}
               rows={5}

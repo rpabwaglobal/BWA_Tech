@@ -8,14 +8,18 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django_filters.rest_framework import DjangoFilterBackend
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q, Max, Count, F
 from django.utils import timezone
 from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
+from .historico_sprint import cards_que_seguiram, historico_do_card
 from .prazo import q_entregue_atrasado
 from .models import (
+    CardMudanca,
+    PRIORIDADE_PESO,
     Sprint,
     Project,
     KanbanStage,
@@ -58,6 +62,8 @@ from apps.accounts.scoping import (scope_sprints, scope_projects, scope_cards,
                                    scope_card_reopen_requests,
                                    projetos_editaveis)
 from .serializers import (
+    format_user_name,
+    CardMudancaSerializer,
     SprintSerializer, ProjectSerializer, CardSerializer, CardKanbanSerializer,
     CardMetricsSerializer,
     UserNoteSerializer, CardPinSerializer, EventSerializer,
@@ -71,7 +77,26 @@ from .serializers import (
 )
 
 
-def _move_project_cards_status(project, from_stage_key, to_stage_key, user=None):
+def _motivo_do_lote_para_inviabilizar(project, to_stage_key, dados):
+    """Motivo ÚNICO do lote, quando o destino de uma movimentação em massa é
+    Inviabilizado (PRD RF1: "ao mover um card para Inviabilizado, o motivo é
+    obrigatório"). Vale o mesmo motivo para todos os cards do lote.
+
+    Devolve `(motivo, None)` ou `('', Response 400)`. Fora do destino Inviabilizado
+    — e em projeto de sistema, como no PATCH de card — não pede nada.
+    """
+    if to_stage_key != CardStatus.INVIABILIZADO or getattr(project, 'is_system', False):
+        return '', None
+    motivo = str(dados.get('motivo_inviabilizacao') or '').strip()
+    if not motivo:
+        return '', Response(
+            {'motivo_inviabilizacao': ['Informe o motivo da inviabilização.']},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return motivo, None
+
+
+def _move_project_cards_status(project, from_stage_key, to_stage_key, user=None, motivo=''):
     """
     Move cards entre etapas do Kanban.
     Quando envolve finalizado, salva um a um para disparar signals (finalizado_em + métricas).
@@ -96,10 +121,25 @@ def _move_project_cards_status(project, from_stage_key, to_stage_key, user=None)
             card.status = to_stage_key
             if user is not None:
                 card._request_user = user
+            if motivo:
+                card._log_motivo = motivo
             card.save()
             moved += 1
         return moved
-    return cards_qs.update(status=to_stage_key)
+    # `.update()` em massa não passa pelo signal do Card, então o log de mudanças
+    # (RF3) é escrito aqui, na mesma transação.
+    from . import log_mudancas
+    rotulos = dict(CardStatus.choices)
+    with transaction.atomic():
+        alvo = list(cards_qs)
+        moved = cards_qs.update(status=to_stage_key)
+        log_mudancas.registrar_em_massa(
+            alvo, 'status',
+            {c.pk: rotulos.get(c.status, c.status) for c in alvo},
+            rotulos.get(to_stage_key, to_stage_key), usuario=user,
+            motivo=motivo or 'Movimentação em massa de coluna',
+        )
+    return moved
 
 
 def _sprint_efetivamente_fechada(sprint):
@@ -442,7 +482,7 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # sem join novo — o `events_count` anotado acima não infla.
         cards = scope_cards(  # fail-open enquanto flag OFF
             Card.objects.filter(projeto_id__in=project_ids)
-            .select_related('projeto', 'projeto__sprint', 'responsavel', 'criado_por', 'score')
+            .select_related('projeto', 'sprint', 'responsavel', 'criado_por', 'score')
             .annotate(events_count=Count('events'))
             .order_by('projeto_id', 'id'),
             request.user,
@@ -483,7 +523,21 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         payload = {
             'sprint': SprintSerializer(self.get_queryset().get(pk=sprint.pk)).data,
             'projects': ProjectSerializer(projects, many=True).data,
-            'cards': CardKanbanSerializer(cards, many=True, context={'request': request}).data,
+            'cards': CardKanbanSerializer(
+                [
+                    *cards,
+                    # Os que seguiram para outra sprint, como estavam ao sair.
+                    *cards_que_seguiram(
+                        scope_cards(
+                            Card.objects.select_related('responsavel', 'criado_por', 'score')
+                            .annotate(events_count=Count('events')),
+                            request.user,
+                        ),
+                        sprint_id=sprint.pk,
+                    ),
+                ],
+                many=True, context={'request': request},
+            ).data,
             'kanban_configs': kanban_configs,
         }
         response = Response(payload)
@@ -534,7 +588,7 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 **result,
             }, status=status.HTTP_200_OK)
         return Response({
-            'detail': f"Sprint finalizada. {result['projetos_criados']} projeto(s) e {result['cards_copiados']} card(s) replicados para a sprint '{result['proxima_sprint_nome']}'.",
+            'detail': f"Sprint finalizada. {result['projetos_criados']} projeto(s) e {result['cards_copiados']} card(s) movidos para a sprint '{result['proxima_sprint_nome']}'.",
             **result,
         }, status=status.HTTP_200_OK)
 
@@ -922,7 +976,11 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            _move_project_cards_status(project, stage_key, move_to_key, user=request.user)
+            motivo, erro = _motivo_do_lote_para_inviabilizar(project, move_to_key, request.data)
+            if erro:
+                return erro
+            _move_project_cards_status(project, stage_key, move_to_key,
+                                       user=request.user, motivo=motivo)
 
         # A ETAPA DO PROJETO MORRE COM A ÚLTIMA CONFIG QUE APONTA PARA ELA.
         #
@@ -998,13 +1056,19 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         if not cards:
             return Response({'detail': 'Nenhum card encontrado para mover.', 'moved_count': 0})
 
-        _move_project_cards_status(project, from_stage_key, to_stage_key, user=request.user)
+        motivo, erro = _motivo_do_lote_para_inviabilizar(project, to_stage_key, request.data)
+        if erro:
+            return erro
+
+        _move_project_cards_status(project, from_stage_key, to_stage_key,
+                                   user=request.user, motivo=motivo)
 
         logs = [
             CardLog(
                 card_id=card.id,
                 tipo_evento=CardLogEventType.MOVIMENTADO,
-                descricao=f'Status movido: {from_stage_key} -> {to_stage_key}',
+                descricao=(f'Status movido: {from_stage_key} -> {to_stage_key}'
+                           + (f'\n\nMotivo da inviabilização: {motivo}' if motivo else '')),
                 usuario=request.user,
             )
             for card in cards
@@ -1123,6 +1187,84 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return super().destroy(request, *args, **kwargs)
+
+    @action(detail=False, methods=['get'], url_path='donos')
+    def donos(self, request):
+        """Dono e Segundo dono de cada projeto, UM item por nome (PRD RF13).
+
+        Hoje o projeto é uma linha por sprint; a tela de Pessoas quer a lista de
+        projetos, e não 16 cópias de cada um. Vale a linha da sprint mais recente
+        (os donos são gravados em todas as linhas, então elas concordam). Projetos
+        de sistema e arquivados ficam de fora: dono num Suporte ou Sugestões não
+        faz sentido, e o arquivado não está mais em operação.
+        """
+        qs = (
+            scope_projects(
+                Project.objects.filter(arquivado=False, is_system=False), request.user)
+            .select_related('dono', 'segundo_dono', 'sprint')
+            .order_by('nome', '-sprint__data_inicio', '-id')
+        )
+        vistos, itens = set(), []
+        for p in qs:
+            if p.nome in vistos:
+                continue
+            vistos.add(p.nome)
+            itens.append({
+                'project_id': p.id,
+                'nome': p.nome,
+                'dono': p.dono_id,
+                'dono_name': format_user_name(p.dono) if p.dono_id else None,
+                'segundo_dono': p.segundo_dono_id,
+                'segundo_dono_name': format_user_name(p.segundo_dono) if p.segundo_dono_id else None,
+            })
+        return Response(itens)
+
+    @action(detail=True, methods=['patch'], url_path='definir-donos')
+    def definir_donos(self, request, pk=None):
+        """Define Dono e/ou Segundo dono do projeto (PRD RF13).
+
+        Só quem tem `manage_donos_projeto` (supervisor e admin), checado aqui e
+        não só escondido na tela. Aceita `dono` e `segundo_dono` (id ou null); o
+        que não vier fica como está. Grava em TODAS as linhas de mesmo nome e
+        setor, porque o projeto é uma linha por sprint hoje.
+
+        O PRD manda registrar a troca no log do projeto; esse log ainda não
+        existe (vem com o RF9) e, até lá, a troca NÃO deixa rastro.
+        """
+        if not request.user.has_perm('accounts.manage_donos_projeto'):
+            return Response({'detail': 'Você não tem permissão para definir os donos do projeto.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        project = self.get_object()
+        if project.is_system:
+            return Response({'detail': 'Projetos de sistema não têm dono.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        novos = {'dono': project.dono_id, 'segundo_dono': project.segundo_dono_id}
+        User = get_user_model()
+        for campo in ('dono', 'segundo_dono'):
+            if campo not in request.data:
+                continue
+            valor = request.data.get(campo)
+            if valor in (None, ''):
+                novos[campo] = None
+                continue
+            try:
+                pessoa_id = int(valor)
+            except (TypeError, ValueError):
+                return Response({campo: ['Pessoa inválida.']}, status=status.HTTP_400_BAD_REQUEST)
+            if not User.objects.filter(pk=pessoa_id, is_active=True).exists():
+                return Response({campo: ['Pessoa não encontrada ou desativada.']},
+                                status=status.HTTP_400_BAD_REQUEST)
+            novos[campo] = pessoa_id
+
+        if novos['dono'] is not None and novos['dono'] == novos['segundo_dono']:
+            return Response({'segundo_dono': ['O Dono e o Segundo dono não podem ser a mesma pessoa.']},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        Project.objects.filter(nome=project.nome, setor_id=project.setor_id).update(
+            dono_id=novos['dono'], segundo_dono_id=novos['segundo_dono'])
+        project.refresh_from_db()
+        return Response(self.get_serializer(project).data)
 
     @action(detail=False, methods=['post'], url_path='bulk-archive')
     def bulk_archive(self, request):
@@ -1387,7 +1529,50 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
     search_fields = ['nome', 'descricao']
     ordering_fields = ['created_at', 'prioridade', 'data_inicio', 'data_fim']
     ordering = ['-created_at']
-    
+
+    # `permission_classes` numa @action SUBSTITUI a lista da classe, não soma: por
+    # isso as três vão repetidas aqui. O log é de quem tem `view_card_log`
+    # (supervisor/gerente, PRD seção 3); `get_object()` ainda aplica o recorte de
+    # setor, então ninguém lê o log de um card que não alcança.
+    @action(detail=True, methods=['get'], url_path='log-mudancas',
+            permission_classes=[IsAuthenticated, PodeVerConteudo, HasPerm('view_card_log')])
+    def log_mudancas(self, request, pk=None):
+        """Log de mudanças do card, mais recente primeiro. Só leitura, paginado."""
+        card = self.get_object()
+        qs = CardMudanca.objects.filter(card_pk=card.pk)
+        pagina = self.paginate_queryset(qs)
+        if pagina is not None:
+            return self.get_paginated_response(CardMudancaSerializer(pagina, many=True).data)
+        return Response(CardMudancaSerializer(qs, many=True).data)
+
+    @action(detail=True, methods=['get'], url_path='historico-sprints')
+    def historico_sprints(self, request, pk=None):
+        """Por quais sprints o card passou e como terminou em cada uma (RF9).
+
+        Sem permissão própria: quem enxerga o card enxerga o passado dele, e
+        `get_object()` aplica o recorte de setor.
+        """
+        return Response(historico_do_card(self.get_object()))
+
+    def list(self, request, *args, **kwargs):
+        """Com `?projeto=<id>&incluir_passagens=1`, o quadro de um projeto de
+        sprint fechada recebe também os cards que seguiram adiante (RF9).
+
+        É opcional de propósito: quem lista cards para trabalhar neles não pode
+        receber o retrato de um card como se fosse o card.
+        """
+        response = super().list(request, *args, **kwargs)
+        projeto = request.query_params.get('projeto', '')
+        if not (projeto.isdigit() and request.query_params.get('incluir_passagens')):
+            return response
+        # Só na última página, para não repetir a cada uma.
+        if isinstance(response.data, dict) and response.data.get('next') is None:
+            retratos = cards_que_seguiram(self.get_queryset(), projeto_id=int(projeto))
+            response.data['results'] = [
+                *response.data['results'], *self.get_serializer(retratos, many=True).data,
+            ]
+        return response
+
     def get_queryset(self):
         """Aplica filtros de permissão baseados no usuário"""
         # AS RELAÇÕES DO `projeto_detail` TAMBÉM PRECISAM VIR JUNTO.
@@ -1404,7 +1589,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # do projeto levar segundos abrindo — e pior, o front busca as páginas em
         # SEQUÊNCIA, então o custo se multiplicava pelo número de páginas.
         queryset = Card.objects.select_related(
-            'projeto', 'projeto__sprint', 'projeto__setor',
+            'projeto', 'sprint', 'projeto__setor',
             'projeto__gerente_atribuido', 'projeto__desenvolvedor',
             'projeto__arquivado_por',
             'criado_por', 'responsavel', 'score', 'setor',
@@ -1560,7 +1745,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         ProjectViewSet que pode listar arquivados em outros contextos.
         """
         qs = (
-            Card.objects.select_related('projeto', 'projeto__sprint')
+            Card.objects.select_related('projeto', 'sprint')
             .only(
                 'id', 'nome', 'status', 'area', 'tipo', 'responsavel',
                 'data_inicio', 'data_fim', 'finalizado_em',
@@ -1569,7 +1754,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 'created_at', 'updated_at',
                 'projeto__id', 'projeto__nome',
                 'projeto__is_system', 'projeto__arquivado',
-                'projeto__sprint',
+                'sprint',
             )
             .order_by('-finalizado_em', '-created_at')
         )
@@ -1766,9 +1951,9 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 Q(status='finalizado', updated_at__date=hoje)  # OU cards finalizados hoje
             ).filter(
                 projeto__arquivado=False,
-                projeto__sprint__finalizada=False,
-                projeto__sprint__data_inicio__lte=timezone.now(),
-                projeto__sprint__fechamento_em__date__gte=hoje,
+                sprint__finalizada=False,
+                sprint__data_inicio__lte=timezone.now(),
+                sprint__fechamento_em__date__gte=hoje,
             ).exclude(responsavel__isnull=True).exclude(
                 responsavel_id__in=supervisao_ids
             ).select_related('responsavel', 'projeto'), request.user)  # fail-open enquanto flag OFF
@@ -1797,11 +1982,11 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                     cards_por_usuario[user_id] = []
                 cards_por_usuario[user_id].append(card)
         
-        # Ordenar cards por prioridade (absoluta > alta > media > baixa)
-        prioridade_order = {'absoluta': 0, 'alta': 1, 'media': 2, 'baixa': 3}
+        # Ordenar cards por prioridade, do mais urgente ao menos (peso único em
+        # `PRIORIDADE_PESO`: Urgente/Absoluta primeiro, Demais Pedidos/Baixa por último)
         for user_id in cards_por_usuario:
             cards_por_usuario[user_id].sort(key=lambda c: (
-                prioridade_order.get(c.prioridade, 99),
+                PRIORIDADE_PESO.get(c.prioridade, 99),
                 c.data_fim or c.data_inicio or c.created_at
             ))
         
@@ -2042,15 +2227,15 @@ class CardPinViewSet(viewsets.ModelViewSet):
             # Pins de cards de projetos arquivados somem da tab Cards Fixados —
             # coerente com o comportamento de CardViewSet (que também esconde).
             .filter(card__projeto__arquivado=False)
-            .filter(card__projeto__sprint__finalizada=False)
+            .filter(card__sprint__finalizada=False)
             .filter(
-                Q(card__projeto__sprint__fechamento_em__isnull=True)
-                | Q(card__projeto__sprint__fechamento_em__gte=now)
+                Q(card__sprint__fechamento_em__isnull=True)
+                | Q(card__sprint__fechamento_em__gte=now)
             )
             .select_related(
                 'card',
                 'card__projeto',
-                'card__projeto__sprint',
+                'card__sprint',
                 'card__responsavel',
                 'card__criado_por',
             )
@@ -2719,7 +2904,7 @@ class CardDueDateChangeRequestViewSet(viewsets.ModelViewSet):
         if not card:
             raise ValidationError({'card': 'Card é obrigatório.'})
 
-        card = Card.objects.select_related('projeto__sprint').get(pk=card.pk)
+        card = Card.objects.select_related('sprint').get(pk=card.pk)
 
         # Pedir reajuste de prazo é abrir um registro dentro do card, e o card
         # vem por id do cliente. A checagem de `responsavel` abaixo já cobre
@@ -2731,7 +2916,7 @@ class CardDueDateChangeRequestViewSet(viewsets.ModelViewSet):
             raise PermissionDenied('Você só pode solicitar mudança de data para cards atribuídos a você.')
 
         if not card.data_fim:
-            raise ValidationError({'card': 'Este card não possui data de entrega registrada.'})
+            raise ValidationError({'card': 'Este card não possui prazo de entrega registrado.'})
 
         if card.status in (CardStatus.FINALIZADO, CardStatus.INVIABILIZADO):
             raise ValidationError({
@@ -2803,7 +2988,7 @@ class CardDueDateChangeRequestViewSet(viewsets.ModelViewSet):
         checar_escrita_no_pai(request.user, req.card)
 
         with transaction.atomic():
-            card = Card.objects.select_for_update().select_related('projeto__sprint').get(pk=req.card_id)
+            card = Card.objects.select_for_update(of=('self',)).select_related('sprint').get(pk=req.card_id)
             if not card.data_fim:
                 return Response({'detail': 'Card não possui data_fim atual.'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -2827,7 +3012,7 @@ class CardDueDateChangeRequestViewSet(viewsets.ModelViewSet):
         CardLog.objects.create(
             card=card,
             tipo_evento=CardLogEventType.ALTERACAO,
-            descricao=f"Solicitação aprovada: data de entrega alterada de {old_dt} para {new_dt}.{motivo_txt}",
+            descricao=f"Solicitação aprovada: prazo de entrega alterado de {old_dt} para {new_dt}.{motivo_txt}",
             usuario=request.user,
         )
 
@@ -2897,7 +3082,7 @@ class CardReopenRequestViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = CardReopenRequest.objects.select_related(
-            'card', 'card__projeto', 'card__projeto__sprint', 'requested_by', 'reviewed_by'
+            'card', 'card__projeto', 'card__sprint', 'requested_by', 'reviewed_by'
         )
         # Projeto arquivado sai das listagens genéricas, mas continua acessível
         # via `?card=<id>` (a aba de histórico do card) — igual ao irmão.
@@ -2914,7 +3099,7 @@ class CardReopenRequestViewSet(viewsets.ModelViewSet):
         if not card:
             raise ValidationError({'card': 'Card é obrigatório.'})
 
-        card = Card.objects.select_related('projeto__sprint').get(pk=card.pk)
+        card = Card.objects.select_related('sprint').get(pk=card.pk)
 
         # Pedir reabertura é abrir um registro DENTRO do card, e o card vem por
         # id do cliente. A checagem de `responsavel` logo abaixo cobre quase
@@ -2960,7 +3145,7 @@ class CardReopenRequestViewSet(viewsets.ModelViewSet):
             # nascido atrasado — o alerta de atraso dispararia no mesmo
             # instante. Se o prazo real é curto, que seja curto e futuro.
             raise ValidationError({
-                'nova_data_entrega': 'A nova data de entrega precisa estar no futuro.',
+                'nova_data_entrega': 'O novo prazo de entrega precisa estar no futuro.',
             })
 
         # Uma fila por card: dois pedidos pendentes para o mesmo card viram duas
@@ -3123,7 +3308,7 @@ class CardReopenRequestViewSet(viewsets.ModelViewSet):
                 return Response({'detail': 'Esta solicitação já foi avaliada.'},
                                 status=status.HTTP_400_BAD_REQUEST)
 
-            card = Card.objects.select_for_update().select_related('projeto__sprint').get(pk=req.card_id)
+            card = Card.objects.select_for_update(of=('self',)).select_related('sprint').get(pk=req.card_id)
             if card.status not in (CardStatus.FINALIZADO, CardStatus.INVIABILIZADO):
                 # Alguém já reabriu o card na mão enquanto o pedido esperava.
                 # Aplicar de novo só reescreveria o prazo e duplicaria o log.
@@ -3169,7 +3354,7 @@ class CardReopenRequestViewSet(viewsets.ModelViewSet):
                 descricao=(
                     f"Card reaberto em {_formatar_data_local(timezone.now())} "
                     f"(estava em \"{status_anterior}\"). "
-                    f"Nova data de entrega: {_formatar_data_local(nova_dt)}."
+                    f"Novo prazo de entrega: {_formatar_data_local(nova_dt)}."
                     + (f' Movido da sprint "{sprint_anterior_nome}" para '
                        f'"{sprint_atual.nome}".' if sprint_atual is not None else "")
                     + (f"\n\nMotivo: {req.reason.strip()}" if (req.reason or '').strip() else "")
@@ -3289,7 +3474,7 @@ class CardScoreViewSet(viewsets.ModelViewSet):
         qs = (
             CardScore.objects
             .select_related(
-                'card', 'card__projeto', 'card__projeto__sprint', 'card__responsavel',
+                'card', 'card__projeto', 'card__sprint', 'card__responsavel',
                 'criado_por', 'atualizado_por',
             )
             .prefetch_related(
@@ -3354,7 +3539,7 @@ class CardScoreViewSet(viewsets.ModelViewSet):
         """
         qs = (
             self._cards_pontuaveis(request)
-            .select_related('projeto', 'projeto__sprint', 'responsavel', 'score')
+            .select_related('projeto', 'sprint', 'responsavel', 'score')
         )
 
         texto = (request.query_params.get('q') or '').strip()
@@ -3369,7 +3554,7 @@ class CardScoreViewSet(viewsets.ModelViewSet):
 
         sprint = (request.query_params.get('sprint') or '').strip()
         if sprint:
-            qs = qs.filter(projeto__sprint_id=sprint)
+            qs = qs.filter(sprint_id=sprint)
 
         # `-created_at` DESEMPATADO POR `-id`: sem o segundo campo, cards com o
         # mesmo `created_at` (a replicacao de sprint COPIA o do original, entao
@@ -3407,9 +3592,9 @@ class CardScoreViewSet(viewsets.ModelViewSet):
         sprints = [
             {'value': str(sid), 'label': nome}
             for sid, nome in (
-                base.filter(projeto__sprint__isnull=False)
+                base.filter(sprint__isnull=False)
                 .order_by()
-                .values_list('projeto__sprint_id', 'projeto__sprint__nome')
+                .values_list('sprint_id', 'sprint__nome')
                 .distinct()
             )
         ]
@@ -3601,7 +3786,7 @@ class CardAnexoViewSet(viewsets.GenericViewSet):
     sprint já fechada, só admin/supervisor pode anexar/remover."""
 
     queryset = CardAnexo.objects.select_related(
-        'card', 'card__projeto', 'card__projeto__sprint', 'enviado_por'
+        'card', 'card__projeto', 'card__sprint', 'enviado_por'
     ).all()
     serializer_class = CardAnexoSerializer
     permission_classes = [IsAuthenticated, PodeVerConteudo, NaoVisitanteEscreve]
@@ -3652,7 +3837,7 @@ class CardAnexoViewSet(viewsets.GenericViewSet):
         # nenhum gate de objeto roda: resolver o card DENTRO do escopo é a única
         # barreira. Card fora do escopo responde como card inexistente.
         card = scope_cards(  # fail-open enquanto flag OFF
-            Card.objects.select_related('projeto', 'projeto__sprint').filter(pk=card_id),
+            Card.objects.select_related('projeto', 'sprint').filter(pk=card_id),
             request.user,
         ).first()
         if card is None:

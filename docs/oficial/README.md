@@ -15,8 +15,8 @@
 | **Banco / mídia**                | Postgres 16.6 (container `db`) + volume Docker `backend_media` (FileSystemStorage)       |
 | **Automação**                    | Celery worker + beat (alertas de prazo, fechamento de sprint e de semana, feedbacks)     |
 | **Permissão**                    | Catálogo próprio — `view_content` é o piso de leitura; ver *Como acessar*                |
-| **Versão desta doc**             | escrita sobre a **v2.10.1**                                           |
-| **Última atualização deste doc** | 2026-11-19                                                                               |
+| **Versão desta doc**             | escrita sobre a **v3.0.0**                                            |
+| **Última atualização deste doc** | 2026-12-14 (mudanças do PRD de dez/2026 descritas como *não lançadas*)                   |
 
 ---
 
@@ -120,8 +120,7 @@ Em ordem de gravidade. O detalhamento de cada item está em [`01. Planejamento/P
 
 - **Acoplamento por nome literal.** Há comparações `projeto.nome == 'Sugestões'` em signals e viewsets, apesar de existir `Project.is_system` criado justamente para eliminar isso. **Renomear o projeto no admin cala notificações em silêncio.**
 - **Três regras de força de senha diferentes** no mesmo produto: o backend exige 8 caracteres, o cadastro do frontend exige 12, e a troca de senha valida só o comprimento mínimo.
-- **O frontend não tem teste algum** — nem infraestrutura para escrever um.
-- **`db` e `redis` não têm `restart:` no compose** — um reboot da VPS sobe o backend e deixa o banco parado.
+- **O frontend só testa lógica pura** (`vitest`, 70 testes em `src/lib/`). Nenhum componente ou tela é testado: regressão de interface é verificada à mão.
 - **`scripts/sincronizar-banco-dev.ps1` não está versionado** (está no `.gitignore`), mas o `.bat` que o chama afirma o contrário. Num clone novo, o atalho quebra na hora.
 - **O mapeamento de arquitetura (`docs/01-…` a `docs/12-…`, fora desta pasta) está defasado** em vários pontos — ver as divergências listadas no PRD.
 

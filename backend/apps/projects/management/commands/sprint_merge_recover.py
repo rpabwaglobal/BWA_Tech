@@ -380,10 +380,12 @@ class Command(BaseCommand):
             for canonical, others in merge_plan:
                 for other in others:
                     merge_project_kanban_into(canonical, other)
-                    n = Card.objects.filter(projeto=other).update(projeto=canonical)
+                    n = Card.objects.filter(projeto=other).update(
+                        projeto=canonical, sprint_id=canonical.sprint_id)
                     self.stdout.write(f"  Movidos {n} cards projeto {other.id} -> {canonical.id}")
                     other.delete()
 
+            Card.objects.filter(sprint_id__in=origem_ids).update(sprint=dest_sprint)
             updated = Project.objects.filter(sprint_id__in=origem_ids).update(sprint=dest_sprint)
             self.stdout.write(self.style.SUCCESS(f"Projetos associados à sprint destino (update em lote): {updated}"))
 

@@ -20,6 +20,9 @@ from rest_framework.test import APITestCase
 from apps.accounts.models import SetorCatalogo
 from apps.projects.models import Card, Project, Sprint
 
+from apps.projects._apoio_campos_novos import (CAMPOS_NOVOS_DO_CARD,
+                                               simular_portal_de_contatos)
+
 from ._apoio_testes import resposta_valida
 from .estrutura import garantir_estrutura_monitoramento
 from .models import EstadoPedido, PedidoFeedback, RespostaFeedback
@@ -29,6 +32,7 @@ from .services import criar_pedido_feedback
 class SondaVerificacao(APITestCase):
     def setUp(self):
         cache.clear()
+        simular_portal_de_contatos(self)
         User = get_user_model()
         self.admin = User.objects.create_superuser(
             username='verif_admin', email='verif@bwa.global', password='x',
@@ -158,9 +162,12 @@ class SondaVerificacao(APITestCase):
             nome='Card comum', projeto=self.projeto_comum, status='a_desenvolver',
         )
         self.client.force_authenticate(user=self.admin)
-        # PATCH só de status: passa pelo caminho NORMAL do serializer.
+        # PATCH de status: passa pelo caminho NORMAL do serializer. Mandar o card
+        # para "Em Desenvolvimento" exige os campos novos do RF1 (a regra de
+        # coluna em que o card é trabalhado), por isso eles vão junto.
         r = self.client.patch(
-            f'/api/cards/{comum.pk}/', {'status': 'em_desenvolvimento'}, format='json',
+            f'/api/cards/{comum.pk}/',
+            {'status': 'em_desenvolvimento', **CAMPOS_NOVOS_DO_CARD}, format='json',
         )
         self.assertEqual(r.status_code, 200, r.data)
         comum.refresh_from_db()
@@ -174,6 +181,7 @@ class SondaVerificacao(APITestCase):
         criado = self.client.post('/api/cards/', {
             'nome': 'Novo comum', 'projeto': self.projeto_comum.pk,
             'status': 'a_desenvolver',
+            **CAMPOS_NOVOS_DO_CARD,
         }, format='json')
         self.assertEqual(criado.status_code, 201, criado.data)
         self.assertEqual(

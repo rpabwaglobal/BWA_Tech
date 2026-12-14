@@ -157,6 +157,19 @@ class Project(models.Model):
         blank=True,
         verbose_name='Desenvolvedor'
     )
+    # Dono e Segundo dono (PRD RF13): quem responde pelo projeto como um todo,
+    # distinto de `gerente_atribuido` (o gerente da sprint) e de `desenvolvedor`.
+    # São gravados em TODAS as linhas de mesmo nome, porque hoje o projeto é uma
+    # linha por sprint; a virada da sprint os copia, e quando o projeto virar um
+    # registro único (RF9) eles já estão no lugar. Só a rota `donos` os altera —
+    # o PATCH comum do projeto os ignora, de propósito, para que quem tem só
+    # `manage_projects` não escolha donos.
+    dono = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='projetos_como_dono', verbose_name='Dono')
+    segundo_dono = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='projetos_como_segundo_dono', verbose_name='Segundo dono')
     status = models.CharField(
         max_length=20,
         choices=ProjectStatus.choices,
@@ -211,13 +224,27 @@ class Project(models.Model):
         verbose_name = 'Projeto'
         verbose_name_plural = 'Projetos'
         ordering = ['-created_at']
+        constraints = [
+            # "Não podem ser a mesma pessoa" (PRD RF13) garantido no banco: a
+            # validação da rota é a mensagem amigável, esta é a rede de segurança.
+            # Com um dos dois nulo a comparação é desconhecida e o Postgres aceita.
+            models.CheckConstraint(
+                condition=~models.Q(dono=models.F('segundo_dono')),
+                name='projeto_dono_diferente_do_segundo_dono'),
+        ]
 
     def save(self, *args, **kwargs):
         # Herda o setor da sprint quando não definido (registros criados entre
         # deploys nunca ficam órfãos).
         if self.setor_id is None and self.sprint_id:
             self.setor_id = Sprint.objects.filter(pk=self.sprint_id).values_list('setor_id', flat=True).first()
+        novo = self._state.adding
         super().save(*args, **kwargs)
+        # Trocar a sprint do projeto leva os cards: a coluna do card é o que as
+        # telas e os relatórios leem.
+        if not novo:
+            Card.objects.filter(projeto_id=self.pk).exclude(
+                sprint_id=self.sprint_id).update(sprint_id=self.sprint_id)
 
     def __str__(self):
         return f"{self.nome} - {self.get_status_display()}"
@@ -418,7 +445,26 @@ class ProjectKanbanStageConfig(models.Model):
         return f'{self.project.nome}: {self.stage.label} ({self.order})'
 
 
+# ── Prioridade, Área e Tipo (RF1 do PRD de dez/2026) ─────────────────────────
+#
+# Cada enum tem DUAS camadas, e é de propósito:
+#
+#   * os valores ATUAIS são os únicos oferecidos a card novo ou reclassificado
+#     (`*_ATUAIS`, mais abaixo);
+#   * os valores LEGADOS continuam no enum para o banco e a API seguirem lendo,
+#     exibindo e filtrando os cards antigos. O PRD manda não alterar card
+#     nenhum automaticamente (RF8): Finalizado e Inviabilizado mantêm o valor
+#     antigo para sempre, e o aberto só muda quando o dev o desenvolve. Tirar o
+#     valor antigo do enum quebraria a leitura desses cards (e `get_X_display`).
+#
+# NÃO apagar um legado daqui sem antes migrar os cards que o usam.
 class Priority(models.TextChoices):
+    # Atuais
+    URGENTE = 'urgente', 'Urgente'
+    PRIORIDADE_BWA = 'prioridade_bwa', 'Prioridade BWA'
+    MELHORIA_COM_GANHO = 'melhoria_com_ganho', 'Melhoria com Ganho'
+    DEMAIS_PEDIDOS = 'demais_pedidos', 'Demais Pedidos'
+    # Legados
     BAIXA = 'baixa', 'Baixa'
     MEDIA = 'media', 'Média'
     ALTA = 'alta', 'Alta'
@@ -426,12 +472,17 @@ class Priority(models.TextChoices):
 
 
 class CardArea(models.TextChoices):
+    # Atuais
     RPA = 'rpa', 'RPA'
+    CONSULTA = 'consulta', 'Consulta'
+    PAINEL = 'painel', 'Painel'
+    SISTEMA = 'sistema', 'Sistema'
+    ESPECIALISTA = 'especialista', 'Especialista'
+    AUTOMACAO = 'automacao', 'Automação'
+    # Legados
     FRONTEND = 'frontend', 'Frontend'
     BACKEND = 'backend', 'Backend'
     SCRIPT = 'script', 'Script'
-    SISTEMA = 'sistema', 'Sistema'
-    AUTOMACAO = 'automacao', 'Automação'
 
 
 class CardType(models.TextChoices):
@@ -452,6 +503,40 @@ class CardType(models.TextChoices):
     IA = 'ia', 'IA'
     AUDITORIA = 'auditoria', 'Auditoria'
     MANUTENCAO = 'manutencao', 'Manutenção'
+    # Novos no RF1
+    NOVO_ESPECIALISTA = 'novo_especialista', 'Novo Especialista'
+    NOVO_SISTEMA = 'novo_sistema', 'Novo Sistema'
+    ANALISE_TESTE_QUALIDADE = 'analise_teste_qualidade', 'Análise/Teste/Qualidade'
+    MICRO_AJUSTE = 'micro_ajuste', 'Micro Ajuste'
+
+
+#: Valores que um card NOVO (ou reclassificado) pode receber, na ordem em que o
+#: PRD os lista. O resto dos enums acima é legado, só para leitura.
+PRIORIDADES_ATUAIS = (
+    Priority.URGENTE, Priority.PRIORIDADE_BWA,
+    Priority.MELHORIA_COM_GANHO, Priority.DEMAIS_PEDIDOS,
+)
+AREAS_ATUAIS = (
+    CardArea.RPA, CardArea.CONSULTA, CardArea.PAINEL,
+    CardArea.SISTEMA, CardArea.ESPECIALISTA, CardArea.AUTOMACAO,
+)
+TIPOS_ATUAIS = (
+    CardType.NOVA_ROBOTIZACAO, CardType.NOVA_AUTOMACAO, CardType.NOVO_PAINEL,
+    CardType.NOVO_ESPECIALISTA, CardType.NOVO_SISTEMA, CardType.FEATURE,
+    CardType.BUG, CardType.REFACT_COMPLETO, CardType.REFACT_PONTUAL,
+    CardType.RASPAGEM_DADOS, CardType.MANUTENCAO, CardType.AUDITORIA,
+    CardType.ANALISE_TESTE_QUALIDADE, CardType.MICRO_AJUSTE,
+)
+
+#: Peso de ordenação (menor = mais urgente). Cada legado fica no degrau do
+#: equivalente novo da tabela do RF8. Fonte ÚNICA: antes cada tela tinha o seu
+#: `{'absoluta': 0, 'alta': 1, ...}`, e valor fora do dicionário caía no fim.
+PRIORIDADE_PESO = {
+    Priority.URGENTE: 0, Priority.ABSOLUTA: 0,
+    Priority.PRIORIDADE_BWA: 1, Priority.ALTA: 1,
+    Priority.MELHORIA_COM_GANHO: 2, Priority.MEDIA: 2,
+    Priority.DEMAIS_PEDIDOS: 3, Priority.BAIXA: 3,
+}
 
 
 class Card(models.Model):
@@ -511,6 +596,34 @@ class Card(models.Model):
         default=Priority.MEDIA,
         verbose_name='Prioridade'
     )
+    # ── Solicitante e Contato (RF1) ──────────────────────────────────────────
+    # Vêm do Portal BWA (`apps.formularios.portal_catalogo`). Guardam o id E o
+    # nome, de propósito: o card tem de continuar legível se o Portal estiver
+    # fora do ar, renomear um setor ou desligar um colaborador. O nome gravado é
+    # o do momento da escolha. Vazio = card antigo, ainda não preenchido.
+    solicitante_id = models.CharField(
+        max_length=64, blank=True, default='', verbose_name='Solicitante (id)')
+    solicitante_nome = models.CharField(
+        max_length=120, blank=True, default='', verbose_name='Solicitante')
+    contato_id = models.CharField(
+        max_length=64, blank=True, default='', verbose_name='Contato (id)')
+    contato_nome = models.CharField(
+        max_length=150, blank=True, default='', verbose_name='Contato')
+    contato_setor = models.CharField(
+        max_length=120, blank=True, default='', verbose_name='Setor do contato')
+
+    # ── Datas previstas e prazo ao solicitante (RF1) ─────────────────────────
+    # Datas (sem hora), como no PRD. NÃO se confundem com `data_inicio` e
+    # `data_fim`, que são as REAIS (início ao entrar em desenvolvimento, entrega
+    # do card em andamento). As previstas são a promessa do dev; a trava e o
+    # pedido de mudança vêm no RF2.
+    data_inicio_prevista = models.DateField(
+        null=True, blank=True, verbose_name='Data início prevista')
+    data_fim_prevista = models.DateField(
+        null=True, blank=True, verbose_name='Data fim prevista')
+    prazo_solicitante = models.DateField(
+        null=True, blank=True, verbose_name='Prazo para o solicitante')
+
     data_inicio = models.DateTimeField(null=True, blank=True, verbose_name='Data de Início')
     data_fim = models.DateTimeField(null=True, blank=True, verbose_name='Data de Fim')
     finalizado_em = models.DateTimeField(
@@ -590,6 +703,16 @@ class Card(models.Model):
     setor = models.ForeignKey(
         'accounts.SetorCatalogo', on_delete=models.PROTECT, blank=True,
         db_index=True, related_name='cards', verbose_name='Setor')
+    # SPRINT DO CARD (RF9). TODA leitura de "em que sprint está este card" usa
+    # esta coluna, e não a sprint do projeto: o RF9 une as linhas de projeto num
+    # projeto só, que deixa de ter uma sprint. Enquanto isso não acontece ela é
+    # espelho do projeto, mantida por `Card.save()` e `Project.save()`; quem mexer
+    # em projeto ou sprint por `queryset.update()` precisa gravá-la junto.
+    # SET_NULL e não CASCADE: apagar uma sprint não pode levar os cards junto sem
+    # que o projeto (que já cascateia) decida isso antes.
+    sprint = models.ForeignKey(
+        'projects.Sprint', on_delete=models.SET_NULL, null=True, blank=True,
+        db_index=True, related_name='cards_da_sprint', verbose_name='Sprint do card')
     # Compartilhamento pontual: empresta ESTE card a outros setores sem mover o
     # projeto inteiro. Como `setor` é espelho do projeto, é o único jeito de dar
     # acesso a um card específico. Herda também o que vier do projeto/sprint.
@@ -603,14 +726,37 @@ class Card(models.Model):
         if self.status == CardStatus.A_DESENVOLVER:
             self.data_inicio = None
         # Espelha o setor do projeto (sempre reflete o projeto atual).
+        # O mesmo vale para a sprint (RF9, etapa 1): enquanto cada sprint tiver o seu
+        # projeto, a sprint do card é a do projeto. Uma consulta só para os dois.
         if self.projeto_id:
-            self.setor_id = Project.objects.filter(pk=self.projeto_id).values_list('setor_id', flat=True).first()
-        super().save(*args, **kwargs)
+            self.setor_id, self.sprint_id = Project.objects.filter(
+                pk=self.projeto_id).values_list('setor_id', 'sprint_id').first()
+            # Salvamento parcial que troca o projeto leva os dois espelhos junto;
+            # sem isto o card ficava no projeto novo com a sprint do antigo.
+            parciais = kwargs.get('update_fields')
+            if parciais is not None and {'projeto', 'projeto_id'} & set(parciais):
+                kwargs['update_fields'] = {*parciais, 'setor', 'sprint'}
+        # Atômico para que a mudança e a linha do log de mudanças (RF3), gravada no
+        # `post_save`, entrem juntas ou não entrem.
+        with transaction.atomic():
+            super().save(*args, **kwargs)
 
     class Meta:
         verbose_name = 'Card'
         verbose_name_plural = 'Cards'
         ordering = ['projeto', 'prioridade', 'created_at']
+        constraints = [
+            # A previsão não pode acabar antes de começar. No BANCO, e não só na
+            # API, porque o /admin, scripts e a virada de sprint também gravam.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(data_inicio_prevista__isnull=True)
+                    | models.Q(data_fim_prevista__isnull=True)
+                    | models.Q(data_fim_prevista__gte=models.F('data_inicio_prevista'))
+                ),
+                name='card_fim_previsto_depois_do_inicio',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.nome} - {self.projeto.nome}"
@@ -1602,3 +1748,145 @@ class CardCompartilhamento(_CompartilhamentoProjects):
         indexes = [models.Index(fields=['setor', 'nivel'], name='idx_compart_card_setor')]
         verbose_name = 'Compartilhamento de card'
         verbose_name_plural = 'Compartilhamentos de card'
+
+
+# ---------------------------------------------------------------------------
+# Log de mudanças do card (PRD RF3)
+# ---------------------------------------------------------------------------
+class CardMudancaAcao(models.TextChoices):
+    ALTERACAO = 'alteracao', 'Alteração'
+    SOLICITACAO = 'solicitacao_mudanca', 'Solicitação de mudança'
+    APROVACAO = 'aprovacao', 'Aprovação'
+    RECUSA = 'recusa', 'Recusa'
+    ENCAIXE = 'encaixe', 'Encaixe'
+    HISTORICO_IMPORTADO = 'historico_importado', 'Histórico importado'
+
+
+class CardMudancaTipoData(models.TextChoices):
+    REAL = 'real', 'Real'
+    PREVISTA = 'prevista', 'Prevista'
+
+
+class LogImutavelError(Exception):
+    """Tentativa de editar ou apagar uma linha do log de mudanças do card."""
+
+
+class CardMudancaQuerySet(models.QuerySet):
+    # Escrita em massa também é barrada: `.update()` e `.delete()` não passam por
+    # `save()`/`delete()` da instância. O banco tem um gatilho que barra o resto
+    # (SQL cru, /admin, shell) — ver a migração 0071.
+    def update(self, **kwargs):
+        raise LogImutavelError('O log de mudanças do card não pode ser editado.')
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise LogImutavelError('O log de mudanças do card não pode ser editado.')
+
+    def delete(self):
+        raise LogImutavelError('O log de mudanças do card não pode ser apagado.')
+
+
+class CardMudanca(models.Model):
+    """Uma linha por campo alterado de um card. Só se acrescenta, nunca se edita.
+
+    POR QUE NÃO HÁ `ForeignKey` PARA O CARD NEM PARA O USUÁRIO
+    Um log de auditoria precisa sobreviver a quem ele descreve. Com FK, apagar o
+    card apagaria o log (CASCADE) e apagar o usuário o mudaria (SET_NULL = um
+    UPDATE), e as duas coisas esbarram na imutabilidade. Então o log guarda o
+    número e o NOME de cada um, como estavam na hora.
+    """
+    criado_em = models.DateTimeField(default=timezone.now, editable=False, db_index=True)
+    card_pk = models.PositiveBigIntegerField(db_index=True, verbose_name='Card')
+    card_nome = models.CharField(max_length=255, blank=True)
+    usuario_pk = models.PositiveBigIntegerField(null=True, blank=True)
+    usuario_nome = models.CharField(max_length=150, blank=True)
+    campo = models.CharField(max_length=60)
+    campo_rotulo = models.CharField(max_length=100)
+    valor_anterior = models.TextField(blank=True)
+    valor_novo = models.TextField(blank=True)
+    tipo_data = models.CharField(max_length=10, choices=CardMudancaTipoData.choices, blank=True)
+    acao = models.CharField(max_length=30, choices=CardMudancaAcao.choices,
+                            default=CardMudancaAcao.ALTERACAO)
+    motivo = models.TextField(blank=True)
+    # Nome de quem aprovou, ou "Automático" (aprovação de supervisor, RF2).
+    aprovado_por = models.CharField(max_length=150, blank=True)
+    # Linha do `CardLog` antigo que originou esta, na importação do histórico.
+    # Único: é o que torna a importação repetível sem duplicar.
+    origem_cardlog = models.PositiveBigIntegerField(null=True, blank=True, unique=True)
+
+    objects = CardMudancaQuerySet.as_manager()
+
+    class Meta:
+        verbose_name = 'Mudança de card'
+        verbose_name_plural = 'Log de mudanças dos cards'
+        ordering = ['-criado_em', '-id']
+        indexes = [models.Index(fields=['card_pk', '-criado_em'], name='cardmudanca_card_data')]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise LogImutavelError('O log de mudanças do card não pode ser editado.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise LogImutavelError('O log de mudanças do card não pode ser apagado.')
+
+    def __str__(self):
+        return f'{self.card_nome}: {self.campo_rotulo} ({self.criado_em:%d/%m/%Y %H:%M})'
+
+
+class CardSprintHistorico(models.Model):
+    """A foto do card no fechamento de cada sprint por onde ele passou (PRD RF9).
+
+    A sprint fechada precisa continuar mostrando todos os cards que passaram por
+    ela, no estado em que terminaram, mesmo depois que o card seguir adiante.
+    Por isso os dados são COPIADOS aqui em vez de lidos do card: o card atual
+    muda, a foto não.
+
+    `card` é o card que segue vivo (o da sprint mais recente da cadeia).
+    Desde que a virada passou a MOVER o card, `card_origem_pk` é o próprio card.
+    Nas fotos reconstruídas é a linha que ocupava aquela sprint quando a virada
+    ainda copiava; é número e não FK para a foto sobreviver à junção das cópias.
+    """
+
+    class Ligacao(models.TextChoices):
+        PRIMEIRA = '', 'Primeira sprint do card'
+        DATA_CRIACAO = 'data_criacao', 'Mesmo nome e data de criação'
+        EVENTOS = 'eventos', 'Eventos ou anexos copiados pela virada'
+        DESCRICAO = 'descricao', 'Mesmo nome, projeto e descrição'
+        REVISAO = 'revisao', 'Confirmado em revisão manual'
+        # Fotos tiradas na hora, e não deduzidas: o comando de reconstrução não
+        # as apaga, porque não teria como refazê-las depois que o card andou.
+        VIRADA = 'virada', 'Registrado quando o card saiu ou a sprint fechou'
+
+    card = models.ForeignKey(
+        'projects.Card', on_delete=models.CASCADE, related_name='historico_sprints')
+    # Onde o card estava naquela sprint: é o que põe o card que já andou de volta
+    # na coluna certa da sprint fechada.
+    projeto = models.ForeignKey(
+        'projects.Project', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    sprint = models.ForeignKey(
+        'projects.Sprint', on_delete=models.CASCADE, related_name='historico_cards')
+    card_origem_pk = models.PositiveBigIntegerField(db_index=True)
+    ligacao = models.CharField(max_length=20, choices=Ligacao.choices, blank=True, default='')
+    nome = models.CharField(max_length=200)
+    projeto_nome = models.CharField(max_length=200)
+    status = models.CharField(max_length=50)
+    status_rotulo = models.CharField(max_length=100)
+    responsavel = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='+')
+    responsavel_nome = models.CharField(max_length=200, blank=True, default='')
+    prioridade = models.CharField(max_length=20, blank=True, default='')
+    data_inicio = models.DateTimeField(null=True, blank=True)
+    data_fim = models.DateTimeField(null=True, blank=True)
+    finalizado_em = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = 'Card na sprint'
+        verbose_name_plural = 'Histórico dos cards por sprint'
+        ordering = ['sprint__data_inicio', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['card', 'sprint'], name='historico_um_por_card_e_sprint'),
+        ]
+
+    def __str__(self):
+        return f'{self.nome} em {self.sprint_id}: {self.status_rotulo}'

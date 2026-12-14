@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { useTimelineRecolhivel } from '@/hooks/useTimelineRecolhivel';
 import { X, Loader2, Clock, User, Filter, ArrowUp, ArrowDown, SendHorizontal, MessageSquare } from 'lucide-react';
 import { cardLogService, type CardLog } from '@/services/cardLogService';
+import { cardService } from '@/services/cardService';
+import { marcosDeSprint } from '@/lib/marcosDeSprint';
 import { formatDateTime } from '@/lib/dateUtils';
 import { Button } from './ui/button';
 import { Textarea } from './ui/textarea';
@@ -92,9 +94,13 @@ export function CardLogsModal({ cardId, isOpen, onClose, refreshTrigger }: CardL
     if (!cardId) return;
     setLoading(true);
     try {
-      const data = await cardLogService.getByCard(cardId);
+      const [data, passagens] = await Promise.all([
+        cardLogService.getByCard(cardId),
+        // Sem o histórico de sprints a timeline continua valendo.
+        cardService.historicoSprints(cardId).catch(() => []),
+      ]);
       // Garantir que sempre seja um array
-      setLogs(Array.isArray(data) ? data : []);
+      setLogs([...(Array.isArray(data) ? data : []), ...marcosDeSprint(cardId, passagens)]);
     } catch (error) {
       console.error('Erro ao carregar logs:', error);
       setLogs([]);
@@ -114,7 +120,8 @@ export function CardLogsModal({ cardId, isOpen, onClose, refreshTrigger }: CardL
           case 'alteracoes':
             return log.tipo_evento === 'atualizado' || log.tipo_evento === 'responsavel_alterado';
           case 'movimentacoes':
-            return log.tipo_evento === 'movimentado' || log.tipo_evento === 'transferido_sprint';
+            return log.tipo_evento === 'movimentado' || log.tipo_evento === 'transferido_sprint'
+              || log.tipo_evento === 'sprint_encerrada';
           case 'comentarios':
             return log.tipo_evento === 'comentario';
           case 'pendencias':
@@ -142,6 +149,8 @@ export function CardLogsModal({ cardId, isOpen, onClose, refreshTrigger }: CardL
       case 'movimentado':
       case 'transferido_sprint':
         return 'bg-blue-500';
+      case 'sprint_encerrada':
+        return 'bg-amber-500';
       case 'pendencia':
         return 'bg-orange-500';
       case 'atualizado':
@@ -163,6 +172,8 @@ export function CardLogsModal({ cardId, isOpen, onClose, refreshTrigger }: CardL
       case 'movimentado':
       case 'transferido_sprint':
         return 'text-blue-600 bg-blue-500/10';
+      case 'sprint_encerrada':
+        return 'text-amber-600 bg-amber-500/10';
       case 'pendencia':
         return 'text-orange-600 bg-orange-500/10';
       case 'atualizado':
@@ -398,6 +409,7 @@ export function CardLogsModal({ cardId, isOpen, onClose, refreshTrigger }: CardL
                             {log.tipo_evento === 'criado' ? 'Card Criado' :
                              log.tipo_evento === 'movimentado' ? 'Card Movimentado' :
                              log.tipo_evento === 'transferido_sprint' ? 'Transferido de Sprint' :
+                             log.tipo_evento === 'sprint_encerrada' ? 'Sprint Encerrada' :
                              log.tipo_evento === 'comentario' ? 'Comentário' :
                              log.tipo_evento === 'alteracao' || log.tipo_evento === 'atualizado' ? 'Alteração no Card' :
                              (log.tipo_evento_display || log.tipo_evento)}

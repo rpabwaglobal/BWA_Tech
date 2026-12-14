@@ -19,6 +19,7 @@ from apps.projects.dev_time_format import format_minutos_uteis, format_segundos_
 
 from .base import BaseReport, FilterDisplay, TableColumn
 from .dev_time_stats import aggregate_dev_time
+from apps.projects.historico_sprint import cards_que_seguiram
 from apps.projects.prazo import entregue_atrasado
 
 
@@ -51,6 +52,11 @@ class Report(BaseReport):
         cards = self.paginate_with_progress(
             cards_qs, label='Carregando cards', progress_start=15, progress_end=70, chunk_size=100,
         )
+        # Os que já seguiram para outra sprint entram como estavam ao sair.
+        cards = [*cards, *cards_que_seguiram(
+            self.cards_visiveis().select_related('responsavel'),
+            sprint_id=sprint.pk, projeto_id__in=project_ids,
+        )]
 
         by_project: dict[int, list[Card]] = defaultdict(list)
         for c in cards:

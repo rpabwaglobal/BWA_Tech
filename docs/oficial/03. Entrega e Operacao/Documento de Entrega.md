@@ -52,12 +52,12 @@ O que você vê depende das suas **permissões**, não do nome do seu cargo. Car
 | **Quadro do projeto** | Os cards do projeto, com as **etapas como colunas**, arrastáveis |
 | **Prioridades** | O que é prioridade da semana e do dia; o **Daily Mode** conduz a reunião |
 | **Meus Afazeres** | Suas anotações e os cards que você fixou |
-| **Pessoas** | Quem é quem, por setor |
+| **Pessoas** | Quem é quem e de quais projetos cada um é Dono ou Segundo dono; aba com os projetos sem dono *(donos: dez/2026, ainda não lançado)* |
 | **Métricas** | Entrega, tempo e distribuição do trabalho; aba própria para Suporte |
 | **Relatórios** | Nove relatórios, em vários formatos |
 | **Suporte** | Os chamados vindos do portal |
 | **Score** | Pontuação de valor dos cards entregues |
-| **Geek Day** | O sorteio interno |
+| **Geek Day** | O sorteio interno, com **uma fila única**. Quem tem permissão escolhe, em "Quem participa", quem entra no sorteio *(dez/2026, ainda não lançado)* |
 | **Configurações** | Usuários, cargos, setores, **feriados** e permissões |
 | **Perfil** | Sua foto, seus dados e sua senha |
 
@@ -66,13 +66,15 @@ O que você vê depende das suas **permissões**, não do nome do seu cargo. Car
 1. Alguém **cria uma demanda** (ou um card direto, se tiver permissão).
 2. Quem avalia **aceita** — e ela vira trabalho dentro de um projeto — ou **recusa**, e ela é arquivada sem sumir do histórico.
 3. O card anda pelas **etapas** do quadro. Ao entrar em desenvolvimento, o sistema marca o instante — é daí que sai o tempo depois.
-4. Para avançar em algumas etapas, **campos obrigatórios** precisam estar preenchidos. O sistema avisa antes, apontando qual falta.
+4. Para avançar em algumas etapas, **campos obrigatórios** precisam estar preenchidos. O sistema avisa antes, apontando qual falta. Um card **novo** exige Prioridade, Área, Tipo, **Solicitante** e **Contato**; um card **antigo** só passa a exigi-los ao ir para Em Desenvolvimento, Parado por Pendências ou Em Homologação, e fica livre em A Desenvolver, Finalizado e Inviabilizado *(dez/2026, ainda não lançado)*. Mover um card para **Inviabilizado** exige escrever o motivo.
 5. Se travar, marque **pendência e escreva o motivo**. É esse texto que aparece na reunião diária.
 6. Ao concluir, o instante da entrega é gravado. Se o card foi marcado para isso, **30 dias depois** nasce o link de feedback do solicitante.
-7. Se a sprint fechar com o card ainda aberto, ele **atravessa para a próxima** com tudo o que tinha.
+7. Se a sprint fechar com o card ainda aberto, **o mesmo card segue para a próxima**, com o mesmo número. A sprint fechada continua mostrando como ele estava, só para leitura, e dentro do card aparece por quais sprints ele passou *(dez/2026, ainda não lançado)*.
 
 ## 5. Como interpretar o que você vê
 
+- **"Prazo de Entrega"** é até quando o card deve ser entregue (antes se chamava "Data e Hora de Entrega"). Depois de concluído, aparece embaixo "Concluído em...", com "no prazo" ou "com atraso". **"Fim previsto"** é o planejamento, para o card que ainda não começou *(dez/2026, ainda não lançado)*.
+- **Na sprint fechada, "→ Sprint X"** marca o card que seguiu adiante: o que se vê ali é o retrato de quando a sprint fechou.
 - **"Atrasado"** é calculado na hora, comparando o prazo com hoje. Não é um estado que alguém marcou.
 - **O prazo vale até o fim do minuto.** Se o prazo é 18:30 e a entrega saiu às 18:30 e 26 segundos, conta como **no prazo** — você só consegue escolher hora e minuto ao marcar o prazo, então cobrar os segundos seria cobrar uma precisão que a tela não oferece. A partir de 18:31, é atraso. **Vale igual para o card ainda em aberto:** às 18:30:40 ele não aparece como "Fora do prazo", porque uma entrega feita naquele instante contaria no prazo.
 - **O SLA dos chamados é de 24 horas úteis** — sábado, domingo **e feriado** não contam. Um chamado aberto na sexta à tarde e resolvido na segunda de manhã está no prazo; se a segunda for feriado, o prazo corre para terça.
@@ -101,6 +103,12 @@ O que você vê depende das suas **permissões**, não do nome do seu cargo. Car
 - **Nada chega até você por fora do sistema.** Sem e-mail, sem push. As notificações vivem dentro da plataforma.
 - **O link de feedback é enviado à mão.** O sistema o disponibiliza; alguém precisa copiar e mandar.
 - **Se o portal de chamados cair, a tela de Suporte para** — e só ela. Ela volta sozinha quando o portal voltar.
+- **Solicitante e Contato dependem do mesmo portal** *(dez/2026, ainda não lançado)*. Se ele cair, o formulário usa a **última lista que deu certo** e avisa a data dela; só uma instalação sem nenhuma lista guardada fica sem poder preencher esses campos.
+- **Cards antigos continuam com os valores antigos** de Prioridade, Área e Tipo até alguém reclassificá-los. Nada é alterado sozinho, e ao editar um card antigo numa etapa de trabalho o sistema pede os campos novos.
+- **O prazo para o solicitante só pode ser alterado por quem tem permissão** (supervisor e administrador), depois que o card existe. Quem cria o card pode defini-lo na criação.
+- **O histórico de alterações do card já é gravado, mas ainda não há tela para vê-lo** *(dez/2026, ainda não lançado)*. Quem tem a permissão de ver o log consulta pela API; a tela chega com a página de cards.
+- **Cards copiados em viradas antigas ainda existem em cada sprint** *(dez/2026)*. O histórico os liga, mas nem todos os pares puderam ser comprovados, e os eventos das cópias muito antigas não aparecem na timeline do card atual.
+- **Os avisos de prazo são só de cards da sprint em andamento.** O aviso de atraso sai no máximo uma vez por dia por card; os de 24 h, 1 h e 10 min saem uma vez cada.
 - **Feriados estaduais, municipais e recessos precisam ser cadastrados** em Configurações → Feriados. Os nacionais não: são calculados. Um cadastro marcado como "repete todo ano" não precisa ser refeito.
 - **A lista de feriados cadastrados hoje tem três datas:** 6 de janeiro (Dia de Santos Reis), 3 de outubro (Protomártires de Uruaçu e Cunhaú, estadual do RN) e 21 de novembro (Nossa Senhora da Apresentação, padroeira de Natal). **Recessos da empresa não estão lá** — se houver, alguém precisa cadastrar.
 - **A tela se ajusta à largura do monitor.** Em 2560px ou mais ela fica exatamente como foi desenhada; em 1600px tudo — fonte, botões, espaçamento — fica em 85% do tamanho, como um zoom de 85% do navegador; entre os dois a redução é gradual, e abaixo de 1600 (notebook) fica nos 85%. Nessa faixa o **Ctrl + do navegador amplia menos do que o normal**, porque o zoom estreita a janela e a tela encolhe junto. Os gráficos das Métricas não encolhem por dentro: em 1600 o texto dos eixos fica proporcionalmente maior que o resto.

@@ -52,6 +52,9 @@ from apps.projects.models import (
     ProjectStatus, Sprint,
 )
 
+from apps.projects._apoio_campos_novos import (CAMPOS_NOVOS_DO_CARD,
+                                               simular_portal_de_contatos)
+
 from ._apoio_testes import chave_de_texto, resposta_valida
 from .estrutura import NOME_PROJETO_MONITORAMENTO, garantir_estrutura_monitoramento
 from .models import EstadoPedido, PedidoFeedback, RespostaFeedback
@@ -86,6 +89,7 @@ class BaseE2E(TestCase):
 
     def setUp(self):
         cache.clear()
+        simular_portal_de_contatos(self)
         self.user = User.objects.create_superuser(
             username='entregador', password='x' * 12, email='entregador@example.com',
         )
@@ -109,6 +113,7 @@ class BaseE2E(TestCase):
                 'nome': nome,
                 'projeto': self.projeto.pk,
                 'gerar_formulario_feedback': gerar_formulario,
+                **CAMPOS_NOVOS_DO_CARD,
             },
             content_type='application/json',
         )
@@ -325,7 +330,7 @@ class CardinalidadeDaEntregaTests(BaseE2E):
         """O requisito é "campo OPCIONAL marcável" — omiti-lo não pode dar 400."""
         resposta = self.client.post(
             '/api/cards/',
-            {'nome': 'Sem opinião', 'projeto': self.projeto.pk},
+            {'nome': 'Sem opinião', 'projeto': self.projeto.pk, **CAMPOS_NOVOS_DO_CARD},
             content_type='application/json',
         )
         self.assertEqual(resposta.status_code, 201, resposta.content)

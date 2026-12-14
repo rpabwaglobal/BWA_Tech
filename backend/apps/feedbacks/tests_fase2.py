@@ -80,7 +80,16 @@ class BaseFase2(TestCase):
         self.card_marcado = Card.objects.create(
             nome='Tela de login', projeto=self.projeto, gerar_formulario_feedback=True,
         )
-        self.card_comum = Card.objects.create(nome='Tela de senha', projeto=self.projeto)
+        # Com os campos do RF1 preenchidos: mover um card para uma coluna de trabalho
+        # (Em Desenvolvimento, Em Homologação) passou a exigi-los, e estes testes
+        # tratam de status do board, não dessa regra (que tem suíte própria em
+        # `projects.tests_campos_novos`).
+        self.card_comum = Card.objects.create(
+            nome='Tela de senha', projeto=self.projeto,
+            prioridade='urgente', area='painel', tipo='feature',
+            solicitante_id='transformacao-digital', solicitante_nome='Transformação Digital',
+            contato_id='c1', contato_nome='Mariana Costa', contato_setor='Fiscal',
+        )
 
     # --- utilidades --------------------------------------------------------
 

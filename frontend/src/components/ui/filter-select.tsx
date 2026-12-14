@@ -9,6 +9,9 @@ export type FilterSelectOption = {
   label: string;
   /** Quando definido, exibe badge de papel à esquerda do nome (como no UserSelect). */
   role?: string;
+  /** Rótulo de grupo: um cabeçalho aparece quando o grupo muda de uma opção para a próxima
+   *  (as opções do mesmo grupo devem vir seguidas). Sem `group`, a lista é plana, como sempre foi. */
+  group?: string;
 };
 
 type FilterSelectProps = {
@@ -185,11 +188,17 @@ export function FilterSelect({
                 Nenhuma opção encontrada
               </div>
             ) : (
-              filteredOptions.map((opt) => {
+              filteredOptions.map((opt, idx) => {
                 const isSelected = multiple ? values.includes(opt.value) : opt.value === value;
+                const mostraGrupo = !!opt.group && opt.group !== filteredOptions[idx - 1]?.group;
                 return (
+                  <div key={opt.value}>
+                  {mostraGrupo && (
+                    <div className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-muted-foreground)]">
+                      {opt.group}
+                    </div>
+                  )}
                   <button
-                    key={opt.value}
                     type="button"
                     onClick={() => handleSelect(opt.value)}
                     className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-[var(--color-accent)] ${
@@ -219,6 +228,7 @@ export function FilterSelect({
                     ) : null}
                     <span className="min-w-0 truncate">{opt.label}</span>
                   </button>
+                  </div>
                 );
               })
             )}

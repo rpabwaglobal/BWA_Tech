@@ -197,6 +197,7 @@ export function RequestDueDateChangeModal({
 
       const needsDataFim =
         detailLower.includes('data_fim') ||
+        detailLower.includes('prazo de entrega') ||
         detailLower.includes('data de entrega') ||
         detailLower.includes('entrega registrada') ||
         detailLower.includes('data de entrega registrada') ||
@@ -211,7 +212,7 @@ export function RequestDueDateChangeModal({
 
       if (needsDataFim && !needsResponsavel) {
         setError(
-          `Ajuste necessário: preencha a “Data e Hora de Entrega” (data_fim). Data atual: ${dataFimAtual}.`,
+          `Ajuste necessário: preencha a “Prazo de Entrega” (data_fim). Data atual: ${dataFimAtual}.`,
         );
         return;
       }
@@ -229,7 +230,7 @@ export function RequestDueDateChangeModal({
       }
 
       setError(
-        'Não foi possível criar a solicitação. Ajuste no card o responsável (Responsável) e/ou a “Data e Hora de Entrega” (data_fim) e tente novamente.',
+        'Não foi possível criar a solicitação. Ajuste no card o responsável (Responsável) e/ou a “Prazo de Entrega” (data_fim) e tente novamente.',
       );
     } finally {
       setSaving(false);
@@ -244,7 +245,7 @@ export function RequestDueDateChangeModal({
         <DialogHeader>
           <DialogTitle>Solicitar reajuste de data</DialogTitle>
           <DialogDescription>
-            Escolha um dos seus cards não concluídos com data de entrega, pertencentes à sprint atual em
+            Escolha um dos seus cards não concluídos com prazo de entrega, pertencentes à sprint atual em
             andamento (janela entre início e fechamento). Informe a nova data e hora; o motivo é opcional.
           </DialogDescription>
         </DialogHeader>
@@ -258,7 +259,7 @@ export function RequestDueDateChangeModal({
               <p className="text-sm text-[var(--color-muted-foreground)]">
                 {!hasActiveSprintWindow
                   ? 'Não há sprint em andamento no calendário neste momento (fora da janela entre início e fechamento ou sem sprint ativa).'
-                  : 'Nenhum dos seus cards nesta sprint em andamento está elegível: precisa ter data de entrega, estar atribuído a você e não estar finalizado ou inviabilizado.'}
+                  : 'Nenhum dos seus cards nesta sprint em andamento está elegível: precisa ter prazo de entrega, estar atribuído a você e não estar finalizado ou inviabilizado.'}
               </p>
             ) : (
               <div

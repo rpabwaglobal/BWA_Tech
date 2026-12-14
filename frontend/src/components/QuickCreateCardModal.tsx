@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Dialog,
@@ -39,6 +39,16 @@ function sprintStatusSuffix(status: SprintStatus): string {
  * Modal de atalho rápido (Dashboard → "Criar Card") para selecionar a sprint
  * (em andamento ou planejada) e um projeto dela. Ao confirmar, navega para
  * /projeto/<id>?newCard=1 que abre o formulário de criação do card.
+ *
+ * CARREGAMENTO EM DOIS TEMPOS, DE PROPÓSITO. A versão anterior baixava TODAS as
+ * sprints e TODOS os projetos de TODAS as sprints antes de mostrar qualquer
+ * coisa. Com a página padrão de 20, os ~200 projetos viravam ~10 idas
+ * sequenciais ao servidor (~1,2 s cada em produção): o modal ficava girando por
+ * mais de dez segundos para a pessoa escolher UM projeto de UMA sprint.
+ *
+ * Agora o modal abre na hora, só as sprints (poucas) são buscadas, a sprint em
+ * andamento já vem selecionada, e os projetos vêm apenas da sprint escolhida —
+ * guardados por sprint enquanto o modal estiver aberto.
  */
 export function QuickCreateCardModal({ isOpen, onClose }: Props) {
   const navigate = useNavigate();
@@ -46,6 +56,10 @@ export function QuickCreateCardModal({ isOpen, onClose }: Props) {
   const [error, setError] = useState('');
   const [sprints, setSprints] = useState<SprintWithStatus[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(false);
+  // Projetos já buscados, por sprint. Zerado a cada abertura: um projeto criado
+  // entre duas aberturas tem de aparecer.
+  const projectsCache = useRef<Map<string, Project[]>>(new Map());
   const [selectedSprintId, setSelectedSprintId] = useState<string>('');
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [sprintSearch, setSprintSearch] = useState('');
@@ -61,9 +75,10 @@ export function QuickCreateCardModal({ isOpen, onClose }: Props) {
     setProjects([]);
     setSprintSearch('');
     setProjectSearch('');
+    projectsCache.current = new Map();
 
-    Promise.all([sprintService.getAll(), projectService.getAll()])
-      .then(([allSprints, allProjects]) => {
+    sprintService.getAll()
+      .then((allSprints) => {
         if (!mounted) return;
         const now = new Date();
         // Não-finalizadas: em andamento (now no intervalo) OU futuras (data_inicio > now).
@@ -86,14 +101,19 @@ export function QuickCreateCardModal({ isOpen, onClose }: Props) {
           });
 
         setSprints(visibleSprints);
-        setProjects(allProjects);
-        if (visibleSprints.length === 1) {
+        // A sprint em andamento é a escolha esperada na imensa maioria das
+        // vezes, e vem primeiro na ordenação acima. Só não pré-seleciona
+        // quando não há nenhuma em andamento (só futuras): aí a escolha é da pessoa.
+        const emAndamento = visibleSprints.find((s) => s._status === 'em_andamento');
+        if (emAndamento) {
+          setSelectedSprintId(String(emAndamento.id));
+        } else if (visibleSprints.length === 1) {
           setSelectedSprintId(String(visibleSprints[0].id));
         }
       })
       .catch(() => {
         if (!mounted) return;
-        setError('Não foi possível carregar sprints e projetos.');
+        setError('Não foi possível carregar as sprints.');
       })
       .finally(() => mounted && setLoading(false));
 
@@ -102,10 +122,44 @@ export function QuickCreateCardModal({ isOpen, onClose }: Props) {
     };
   }, [isOpen]);
 
-  const projectsOfSprint = useMemo(() => {
-    if (!selectedSprintId) return [];
-    return projects.filter((p) => String(p.sprint) === String(selectedSprintId));
-  }, [projects, selectedSprintId]);
+  // Projetos da sprint escolhida, buscados só quando ela é escolhida.
+  useEffect(() => {
+    if (!isOpen || !selectedSprintId) {
+      setProjects([]);
+      setLoadingProjects(false);
+      return;
+    }
+    const emCache = projectsCache.current.get(selectedSprintId);
+    if (emCache) {
+      setProjects(emCache);
+      setLoadingProjects(false);
+      return;
+    }
+    // `mounted` também descarta a resposta de uma sprint que a pessoa já
+    // trocou: sem isso, a lista da sprint anterior podia chegar depois e
+    // sobrescrever a da atual.
+    let mounted = true;
+    setProjects([]);
+    setLoadingProjects(true);
+    projectService
+      .getBySprint(selectedSprintId)
+      .then((lista) => {
+        if (!mounted) return;
+        projectsCache.current.set(selectedSprintId, lista);
+        setProjects(lista);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setError('Não foi possível carregar os projetos desta sprint.');
+      })
+      .finally(() => mounted && setLoadingProjects(false));
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen, selectedSprintId]);
+
+  // A API já devolve só os projetos da sprint pedida (`?sprint=`).
+  const projectsOfSprint = projects;
 
   // Filtros de busca (case-insensitive)
   const filteredSprints = useMemo(() => {
@@ -236,16 +290,18 @@ export function QuickCreateCardModal({ isOpen, onClose }: Props) {
               <DropdownMenu className="block w-full">
                 <DropdownMenuTrigger
                   className={triggerClass}
-                  disabled={!selectedSprintId}
+                  disabled={!selectedSprintId || loadingProjects}
                 >
                   {selectedProject ? (
                     <span className="truncate">{selectedProject.nome}</span>
                   ) : (
                     <span className="text-[var(--color-muted-foreground)]">
                       {selectedSprintId
-                        ? projectsOfSprint.length === 0
-                          ? 'Esta sprint não tem projetos'
-                          : 'Selecione...'
+                        ? loadingProjects
+                          ? 'Carregando projetos...'
+                          : projectsOfSprint.length === 0
+                            ? 'Esta sprint não tem projetos'
+                            : 'Selecione...'
                         : 'Escolha uma sprint primeiro'}
                     </span>
                   )}

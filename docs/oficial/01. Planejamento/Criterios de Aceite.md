@@ -32,14 +32,22 @@
 - [ ] Finalizar uma sprint já finalizada responde 200, sinalizando que já estava.
 - [ ] A sprint de destino é sempre **do mesmo setor**.
 
-### A virada da sprint (replicação)
+### A virada da sprint *(mudou em dez/2026, ainda não lançado)*
 
-- [ ] O card pendente atravessa levando **links**, **anexos**, compartilhamentos e **a timeline inteira**, com as datas originais preservadas. *(Coberto: `tests_replicacao_sprint`.)*
-- [ ] O anexo replicado **aponta para o mesmo arquivo** — a linha é nova, os bytes não são duplicados.
-- [ ] O card de origem **mantém os próprios anexos**: a sprint encerrada é histórico.
-- [ ] **Não** atravessam: o setor (recalculado), o instante da conclusão e as métricas de tempo.
+- [ ] O card pendente é **movido**: mesmo número, mesmos campos, anexos, timeline e pontuação; só mudam o projeto e a sprint. Nenhum card é criado. *(Coberto: `tests_replicacao_sprint`, que compara o modelo inteiro e todas as relações.)*
+- [ ] Card concluído ou inviabilizado fica na sprint em que estava.
+- [ ] A sprint fechada mostra **o mesmo** quadro, contagens e listas de relatório que mostrava antes de virar, mesmo depois de o card avançar na sprint nova. *(Coberto: `tests_replicacao_sprint`; o quadro e as contagens também foram comparados numa simulação sobre a cópia da produção.)*
+- [ ] Na sprint fechada, o card que seguiu aparece marcado com o nome da sprint de destino e abre só para leitura, com atalho para o card atual. *(Manual.)*
+- [ ] O card mostra o histórico das sprints por onde passou, e a timeline marca o fim de cada uma. *(Manual na tela.)*
+- [ ] Reabrir um concluído não o tira da sprint em que concluiu.
 - [ ] **Etapas personalizadas do projeto são clonadas** com a mesma chave — nenhum card pode sumir da tela por falta de coluna.
-- [ ] **Acrescentar um campo novo ao card sem decidir se ele atravessa faz a suíte falhar.** *(Coberto: `test_nenhum_campo_novo_escapa_da_replicacao` — é o teste que pega a próxima regressão, não a anterior.)*
+
+### Donos do projeto *(dez/2026, ainda não lançado)*
+
+- [ ] Dono e segundo dono não podem ser a mesma pessoa (garantido também no banco).
+- [ ] Só quem tem `manage_donos_projeto` altera os donos.
+- [ ] A virada da sprint mantém os donos. *(Coberto: `tests_donos_projeto`.)*
+- [ ] Na tela de Pessoas, cada um aparece com os projetos de que é dono, e a aba "Projetos sem dono" lista os que têm algum dos dois faltando. *(Manual.)*
 
 ### Card
 
@@ -73,6 +81,28 @@
       `tests_prazo_nos_geradores`.)*
 - [ ] Um teste que cobre a regra **não** vale como cobertura de quem a chama: os
       geradores têm suíte própria. *(Coberto: `tests_prazo_nos_geradores`.)*
+
+**Campos novos e log de mudanças** *(PRD de dez/2026 — ainda não lançados)*
+
+- [ ] Card **novo** sem Prioridade, Área, Tipo, Solicitante ou Contato é recusado, e a resposta aponta o campo. Card de projeto de sistema não é. *(Coberto: `projects.tests_campos_novos`.)*
+- [ ] Card **antigo** (valores legados, sem solicitante) salva normalmente em A Desenvolver, Finalizado e Inviabilizado, e é **recusado** ao ir para Em Desenvolvimento, Parado por Pendências ou Em Homologação. Nenhum card é alterado sozinho. *(Coberto: `tests_campos_novos`.)*
+- [ ] Mudar o Prazo para o Solicitante de um card existente sem `edit_prazo_solicitante` devolve 400; reenviar o mesmo valor não conta como mudança. Um cargo inventado, com a permissão, consegue alterar. *(Coberto: `tests_campos_novos`.)*
+- [ ] Arrastar um card antigo para uma etapa de trabalho abre o aviso "Falta(m) dado(s)" listando só os campos novos; **X, Esc e clique fora cancelam** e o card fica onde estava; "Preencher agora" abre o formulário. *(Manual.)*
+- [ ] Solicitante e Contato vêm do Portal; com o Portal fora do ar, o formulário usa a **última lista que deu certo** e avisa a data; sem nenhuma cópia, devolve 503. O Contato carrega 20 por vez ao rolar e **nenhuma resposta traz CPF, nascimento ou e-mail**. *(Coberto: `formularios.tests_portal_catalogo`; a rolagem é manual.)*
+- [ ] Cada campo alterado de um card grava uma linha no log, com antes, depois, autor e tipo de data (real, prevista ou nenhum para o Prazo para o Solicitante). *(Coberto: `projects.tests_log_mudancas`.)*
+- [ ] **Nenhum campo novo do `Card` escapa do log**: o teste compara o modelo inteiro contra o que o log cobre e falha até alguém decidir. *(Coberto: `test_nenhum_campo_novo_do_card_escapa_do_log`.)*
+- [ ] O log não se edita nem se apaga: nem pela instância, nem pelo queryset, nem por SQL cru (gatilho do banco), nem pelo `/admin`. Apagar o card ou o usuário **não** apaga o log. *(Coberto: `ImutabilidadeTests`.)*
+- [ ] Se a gravação da linha de log falha, **a mudança do card também não é gravada**. *(Coberto: `AtomicidadeTests`.)*
+- [ ] Só quem tem `view_card_log` lê o log (`GET /api/cards/<id>/log-mudancas/`); quem não tem recebe 403; a rota só aceita leitura. *(Coberto: `ApiTests`.)*
+- [ ] Mover um card para Inviabilizado **sem motivo** (ou só com espaços) devolve 400 e o card não muda; com motivo, o motivo vai para a linha de log do Status. Projeto de sistema é isento. Em movimentação em massa o mesmo vale, com **um motivo para o lote**. *(Coberto: `MotivoDeInviabilizacaoTests`, `LoteParaInviabilizadoTests`; a tela é manual.)*
+
+**Avisos de prazo** *(ainda não lançados)*
+
+- [ ] Card de sprint **finalizada** não gera aviso de prazo; o aviso de atraso sai **uma vez por dia**, e de novo no dia seguinte. *(Coberto: `projects.tests_avisos_de_prazo`.)*
+
+**Geek Day** *(ainda não lançado)*
+
+- [ ] Há uma fila só; desmarcar alguém em *Quem participa* o tira da roleta e da lista de disponíveis, sem apagar o histórico. *(Coberto: `geekday.tests_lista_unica`; a tela é manual.)*
 
 ### Prioridades e Daily Mode
 
@@ -118,13 +148,9 @@
       *(Coberto: `test_finalizado_e_inviabilizado_NAO_andam_juntos_aqui`.)*
 - [ ] O seletor **não** oferece card de sprint encerrada, de projeto arquivado
       nem de projeto de sistema — liberar o concluído não abriu o histórico.
-- [ ] **O score acompanha o card na virada da sprint**, e a tela passa a mostrar a
-      sprint, o status e o responsável do card novo. *(Coberto:
-      `ScoreAtravessaAViradaTests`.)*
-- [ ] O score é **movido, não copiado**: o card da sprint encerrada fica sem
-      score, e a nota não aparece nem conta duas vezes.
-- [ ] Mover o score **não** atualiza o `updated_at` dele — mover o ponteiro não é
-      alguém reavaliando o card, e a tela ordena por esse campo.
+- [ ] **O score acompanha o card na virada da sprint**: o card é o mesmo, e a
+      tela passa a mostrar a sprint, o status e o responsável atuais. A nota
+      não aparece na sprint fechada nem conta duas vezes.
 - [ ] O modal de **editar** score desenha o card igual ao de atribuir, inclusive
       para card já finalizado. *(Manual — o frontend não tem teste.)*
 - [ ] **Clicar no card do modal de editar** abre-o em leitura, com todo campo
