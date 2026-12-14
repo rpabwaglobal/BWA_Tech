@@ -100,6 +100,18 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 3.0.1
+
+Data: 14/12/2026 · migração de banco: **sim** (`projects.0079` a `0081`)
+
+- **Linha do tempo do card mais clara na virada.** "Sprint Encerrada" passa a
+  ficar antes de "Transferido de Sprint" também quando a sprint é finalizada fora
+  da data prevista.
+- A frase da transferência ficou curta: `Card transferido de "Sprint 14.26" para
+  "Sprint 15.26".` As já gravadas são reescritas pela migração `0081`.
+- Preparação para o projeto único: fica registrado em quais sprints cada projeto
+  existiu, com a descrição e o arquivamento de cada uma. Nada muda na tela.
+
 ## 3.0.0
 
 Data: 14/12/2026 · migração de banco: **sim** (`projects.0069` a `0078`, `accounts.0029` a `0032`, `geekday.0009` e `0010`, `formularios.0015`)

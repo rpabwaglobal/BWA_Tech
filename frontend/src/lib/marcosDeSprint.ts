@@ -9,7 +9,7 @@ import type { PassagemDeSprint } from '@/services/cardService';
  * ainda não encerrou.
  */
 export function marcosDeSprint(
-  cardId: string, passagens: PassagemDeSprint[],
+  cardId: string, passagens: PassagemDeSprint[], logs: CardLog[] = [],
 ): CardLog[] {
   return passagens
     .filter((p) => p.encerrada_em)
@@ -19,7 +19,20 @@ export function marcosDeSprint(
       tipo_evento: 'sprint_encerrada',
       descricao: `${p.sprint} encerrada com o card em "${p.status_rotulo}"`
         + (p.responsavel_nome ? `, com ${p.responsavel_nome}.` : ', sem responsável.'),
-      data: p.encerrada_em as string,
+      data: momentoDoEncerramento(p, logs),
       usuario: null,
     }) as CardLog);
+}
+
+/**
+ * Quando a sprint encerrou para este card. `encerrada_em` é o fechamento
+ * PREVISTO; quem finaliza antes ou depois dele faz a virada em outra hora, e o
+ * marco datado no previsto aparecia depois da própria transferência. Havendo a
+ * transferência para fora daquela sprint, o marco fica logo antes dela.
+ */
+function momentoDoEncerramento(passagem: PassagemDeSprint, logs: CardLog[]): string {
+  const transferencia = logs.find((log) => log.tipo_evento === 'transferido_sprint'
+    && log.descricao.includes(`transferido de "${passagem.sprint}" para`));
+  if (!transferencia) return passagem.encerrada_em as string;
+  return new Date(new Date(transferencia.data).getTime() - 1).toISOString();
 }

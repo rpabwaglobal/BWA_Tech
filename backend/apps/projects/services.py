@@ -45,8 +45,7 @@ def _mover_card_para_sprint(card: Card, novo_projeto: Project, sprint_origem: Sp
         card=card,
         tipo_evento=CardLogEventType.TRANSFERIDO_SPRINT,
         descricao=(
-            f'Card transferido da sprint "{sprint_origem.nome}" para a sprint '
-            f'"{sprint_destino.nome}" ao finalizar a sprint anterior.'
+            f'Card transferido de "{sprint_origem.nome}" para "{sprint_destino.nome}".'
         ),
         usuario=usuario_fechamento,
     )

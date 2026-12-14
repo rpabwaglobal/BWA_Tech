@@ -76,6 +76,13 @@ class Sprint(models.Model):
 
         super().save(*args, **kwargs)
 
+        # Ao encerrar, o registro dos projetos da sprint é tirado uma última vez e
+        # não muda mais. Aqui, e não na virada, porque há mais de um caminho que
+        # finaliza uma sprint.
+        if self.finalizada and previous and not previous['finalizada']:
+            for projeto in Project.objects.filter(sprint_id=self.pk):
+                ProjetoSprint.registrar(projeto, self.pk, encerrando=True)
+
         # `is_system` entra no early-return junto com `finalizada`: a sprint
         # sistêmica nunca fecha, e `fechamento_em` dela é NOT NULL e fica ~100
         # anos no futuro. Sem esta condição, TODA gravação dela publicaria um
@@ -239,12 +246,21 @@ class Project(models.Model):
         if self.setor_id is None and self.sprint_id:
             self.setor_id = Sprint.objects.filter(pk=self.sprint_id).values_list('setor_id', flat=True).first()
         novo = self._state.adding
+        sprint_anterior = None if novo else (
+            Project.objects.filter(pk=self.pk).values_list('sprint_id', flat=True).first())
         super().save(*args, **kwargs)
         # Trocar a sprint do projeto leva os cards: a coluna do card é o que as
         # telas e os relatórios leem.
         if not novo:
             Card.objects.filter(projeto_id=self.pk).exclude(
                 sprint_id=self.sprint_id).update(sprint_id=self.sprint_id)
+        # Trocar a sprint de um projeto é correção de lançamento: se a anterior
+        # ainda está aberta, ele nunca "existiu" nela. Encerrada, fica na história.
+        if sprint_anterior and sprint_anterior != self.sprint_id:
+            ProjetoSprint.objects.filter(
+                projeto_id=self.pk, sprint_id=sprint_anterior,
+                sprint__finalizada=False).delete()
+        ProjetoSprint.registrar(self, self.sprint_id)
 
     def __str__(self):
         return f"{self.nome} - {self.get_status_display()}"
@@ -1890,3 +1906,40 @@ class CardSprintHistorico(models.Model):
 
     def __str__(self):
         return f'{self.nome} em {self.sprint_id}: {self.status_rotulo}'
+
+
+class ProjetoSprint(models.Model):
+    """Em quais sprints o projeto existiu, e como estava em cada uma (PRD RF9).
+
+    Hoje o projeto é uma linha por sprint, e a descrição e o arquivamento variam
+    de uma linha para outra. Quando as linhas virarem uma só, é daqui que sai o
+    que cada sprint mostrava. Enquanto a sprint está aberta vale o próprio
+    projeto, e o registro o acompanha; encerrada a sprint, não muda mais.
+    """
+
+    projeto = models.ForeignKey(
+        'projects.Project', on_delete=models.CASCADE, related_name='sprints_do_projeto')
+    sprint = models.ForeignKey(
+        'projects.Sprint', on_delete=models.CASCADE, related_name='projetos_registrados')
+    descricao = models.TextField(blank=True, default='')
+    arquivado = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Projeto na sprint'
+        verbose_name_plural = 'Projetos por sprint'
+        constraints = [
+            models.UniqueConstraint(fields=['projeto', 'sprint'], name='um_registro_por_projeto_e_sprint'),
+        ]
+
+    def __str__(self):
+        return f'projeto {self.projeto_id} na sprint {self.sprint_id}'
+
+    @classmethod
+    def registrar(cls, projeto, sprint_id, encerrando=False):
+        if not sprint_id:
+            return
+        dados = {'descricao': projeto.descricao or '', 'arquivado': projeto.arquivado}
+        aberta = encerrando or Sprint.objects.filter(pk=sprint_id, finalizada=False).exists()
+        gravar = cls.objects.update_or_create if aberta else cls.objects.get_or_create
+        gravar(projeto_id=projeto.pk, sprint_id=sprint_id, defaults=dados)

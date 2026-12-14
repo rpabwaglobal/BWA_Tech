@@ -168,6 +168,8 @@ Prioridade, Área e Tipo ganharam listas novas, mas **os cards antigos guardam v
 
 `CardSprintHistorico` guarda uma linha por card e por sprint fechada (estado, responsável, datas e projeto). A virada grava as linhas **antes** de mover (ligação `virada`). Os cards que seguiram são entregues às telas e relatórios como instâncias **só de leitura** montadas a partir dessas linhas (`apps/projects/historico_sprint.py`): `save()` nelas levanta erro, porque gravaria o card de volta na sprint velha.
 
+`ProjetoSprint` registra em quais sprints cada linha de projeto existiu, com a descrição e o arquivamento de cada uma: é o que se perderia ao juntar os cadastros. Enquanto a sprint está aberta vale o próprio projeto; ao ser finalizada, o registro é tirado uma última vez e não muda mais. Na sprint aberta ele pode ficar atrás depois de um `queryset.update()` (arquivamento em massa), o que o encerramento corrige. As migrações `0079` e `0080` criam a tabela e registram o que já existia. Nenhuma tela o lê ainda.
+
 A lista `GET /api/cards/?projeto=<id>` só inclui esses retratos com `incluir_passagens=1`: quem lista cards para trabalhar neles não pode receber um retrato como se fosse o card. Eles vêm com `seguiu_para` e `projeto_atual`.
 
 ### Rotas novas *(dez/2026, não lançadas)*
@@ -438,7 +440,7 @@ de verdade.
 - **Backend**: 33 arquivos, ~13.400 linhas. Cobre bem permissões, escopo por setor, replicação de sprint, feedbacks, o disjuntor do portal e os períodos de relatório.
 - **Banco de teste isolado por execução**, senão execuções paralelas se derrubam.
 - **`TransactionTestCase` limpa o seed** das migrações com `TRUNCATE`; com `--keepdb`, o banco fica queimado e o erro aparece numa suíte diferente da que o causou.
-- **Frontend: só lógica pura é testada** (`vitest`, 73 testes em `src/lib/`, `npm test`). Nenhum componente ou tela tem teste: toda verificação de interface é manual.
+- **Frontend: só lógica pura é testada** (`vitest`, 74 testes em `src/lib/`, `npm test`). Nenhum componente ou tela tem teste: toda verificação de interface é manual.
 
 Um padrão de teste que vale citar, porque é o que pega a próxima regressão em vez da anterior: o teste da virada de sprint **compara o modelo inteiro e todas as relações do card, por introspecção, antes e depois**, e falha se a virada mudar qualquer coisa além do projeto e da sprint. Foi a lição da época em que a virada copiava o card e os links se perderam.
 

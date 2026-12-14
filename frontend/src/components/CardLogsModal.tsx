@@ -100,7 +100,8 @@ export function CardLogsModal({ cardId, isOpen, onClose, refreshTrigger }: CardL
         cardService.historicoSprints(cardId).catch(() => []),
       ]);
       // Garantir que sempre seja um array
-      setLogs([...(Array.isArray(data) ? data : []), ...marcosDeSprint(cardId, passagens)]);
+      const eventos = Array.isArray(data) ? data : [];
+      setLogs([...eventos, ...marcosDeSprint(cardId, passagens, eventos)]);
     } catch (error) {
       console.error('Erro ao carregar logs:', error);
       setLogs([]);
