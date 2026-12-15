@@ -10,14 +10,19 @@ from rest_framework.views import APIView
 from django_filters.rest_framework import DjangoFilterBackend
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q, Max, Count, F
+from django.db.models import Q, Max, Count, F, Prefetch
 from django.utils import timezone
 from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
 from .historico_sprint import cards_fora_do_arquivo, q_fora_do_arquivo, apresentar_na_sprint, cards_que_seguiram, filtro_de_arquivado, historico_do_card
 from .prazo import q_entregue_atrasado
+from . import log_projeto, mudanca_de_data, tabela_de_cards
 from .models import (
+    ProjetoLog,
+    CardDataCampo,
+    CardMudancaAcao,
+    ProjetoLogAcao,
     CARD_STATUS_FECHADOS,
     ProjetoSprint,
     CardMudanca,
@@ -67,6 +72,8 @@ from apps.accounts.scoping import (scope_sprints, scope_projects, scope_cards,
 from .serializers import (
     format_user_name,
     CardMudancaSerializer,
+    ProjetoLogSerializer,
+    CardTabelaSerializer,
     SprintSerializer, ProjectSerializer, CardSerializer, CardKanbanSerializer,
     CardMetricsSerializer,
     UserNoteSerializer, CardPinSerializer, EventSerializer,
@@ -709,9 +716,12 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             existente.save()
             self._ensure_project_default_kanban_config(existente)
             serializer.instance = existente
+            log_projeto.registrar(existente, ProjetoLogAcao.CRIADO, self.request.user,
+                                  'Projeto já existia: voltou para a sprint')
             return
 
         project = serializer.save()
+        log_projeto.registrar(project, ProjetoLogAcao.CRIADO, self.request.user)
 
         default_stage_keys_order = [
             'a_desenvolver',
@@ -735,6 +745,11 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             cfg, _ = ProjectKanbanStageConfig.objects.get_or_create(project=project, stage=stage, defaults={'order': idx})
             if cfg.order != idx:
                 ProjectKanbanStageConfig.objects.filter(project=project, stage=stage).update(order=idx)
+
+    def perform_update(self, serializer):
+        antes = log_projeto.foto(serializer.instance)
+        projeto = serializer.save()
+        log_projeto.registrar_edicao(projeto, antes, self.request.user)
 
     def _is_supervisor_editor(self, request):
         # Gerenciar colunas do kanban do projeto e mover cards em massa.
@@ -1276,6 +1291,19 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             })
         return Response(itens)
 
+    @action(detail=True, methods=['get'], url_path='log')
+    def log(self, request, pk=None):
+        """Log do projeto, mais recente primeiro (PRD RF9). Só leitura.
+
+        `get_object()` aplica o recorte de setor: quem não alcança o projeto não
+        lê o log dele. É o log do projeto inteiro, de todas as sprints.
+        """
+        projeto = self.get_object()
+        # `definir_donos` vale para todas as linhas do mesmo nome e setor; o log é lido do mesmo jeito.
+        pks = Project.objects.filter(nome=projeto.nome, setor_id=projeto.setor_id).values_list('pk', flat=True)
+        linhas = ProjetoLog.objects.filter(projeto_pk__in=list(pks))[:500]
+        return Response(ProjetoLogSerializer(linhas, many=True).data)
+
     @action(detail=True, methods=['patch'], url_path='definir-donos')
     def definir_donos(self, request, pk=None):
         """Define Dono e/ou Segundo dono do projeto (PRD RF13).
@@ -1285,8 +1313,7 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         que não vier fica como está. Grava em TODAS as linhas de mesmo nome e
         setor, porque o projeto é uma linha por sprint hoje.
 
-        O PRD manda registrar a troca no log do projeto; esse log ainda não
-        existe (vem com o RF9) e, até lá, a troca NÃO deixa rastro.
+        Cada troca vai para o log do projeto (PRD RF13).
         """
         if not request.user.has_perm('accounts.manage_donos_projeto'):
             return Response({'detail': 'Você não tem permissão para definir os donos do projeto.'},
@@ -1318,9 +1345,15 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             return Response({'segundo_dono': ['O Dono e o Segundo dono não podem ser a mesma pessoa.']},
                             status=status.HTTP_400_BAD_REQUEST)
 
+        antes = {'dono': project.dono, 'segundo_dono': project.segundo_dono}
         Project.objects.filter(nome=project.nome, setor_id=project.setor_id).update(
             dono_id=novos['dono'], segundo_dono_id=novos['segundo_dono'])
         project.refresh_from_db()
+        for campo, acao in (('dono', ProjetoLogAcao.DONO),
+                            ('segundo_dono', ProjetoLogAcao.SEGUNDO_DONO)):
+            if antes[campo] != getattr(project, campo):
+                log_projeto.registrar(project, acao, request.user, '',
+                                      antes[campo], getattr(project, campo))
         return Response(self.get_serializer(project).data)
 
     @action(detail=False, methods=['post'], url_path='bulk-archive')
@@ -1344,8 +1377,11 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 Card.objects.filter(projeto_id__in=safe_ids, sprint__finalizada=False)
                 .exclude(status__in=CARD_STATUS_FECHADOS)
                 .values_list('projeto_id', 'projeto__nome'))
+            a_arquivar = list(projects.exclude(pk__in=com_trabalho))
             count = projects.exclude(pk__in=com_trabalho).update(
                 arquivado=True, arquivado_em=now, arquivado_por=request.user)
+            for projeto in a_arquivar:
+                log_projeto.registrar(projeto, ProjetoLogAcao.ARQUIVADO, request.user)
         return Response({
             'com_cards_em_aberto': sorted(com_trabalho.values()),
             'arquivados': count,
@@ -1373,6 +1409,8 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             # "nunca foi arquivado" de "foi arquivado e desarquivado".
             voltando = list(projects.select_related('sprint'))
             count = projects.update(arquivado=False)
+            for projeto in voltando:
+                log_projeto.registrar(projeto, ProjetoLogAcao.DESARQUIVADO, request.user)
             # Desarquivado volta a partir da sprint atual (PRD RF9).
             for projeto in voltando:
                 projeto.arquivado = False
@@ -1422,13 +1460,12 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         projects = (
             Project.objects.filter(id__in=safe_ids)
             .select_related('sprint')
-            .prefetch_related('cards')
+            .prefetch_related(Prefetch('cards', queryset=Card.objects.select_related('sprint')))
         )
         terminal_statuses = {'finalizado', 'inviabilizado'}
         result = []
         for p in projects:
             sprint = p.sprint  # já carregado via select_related — sem query extra
-            sprint_active = _sprint_is_active(sprint)
             cards_em_jogo = []
             cards_em_jogo_total = 0
             cards_total = 0
@@ -1436,7 +1473,11 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 cards_total += 1
                 if c.status in terminal_statuses:
                     continue
-                if not sprint_active:
+                # "Em jogo" é card ainda aberto numa sprint em andamento, e a sprint é a DO CARD.
+                # Desde o RF9 o projeto atravessa as sprints: a sprint do projeto é só onde ele
+                # nasceu, e um projeto criado numa sprint antiga com trabalho aberto na atual
+                # aparecia como "sem nada em jogo", quando a exclusão apaga tudo.
+                if not _sprint_is_active(c.sprint):
                     continue
                 cards_em_jogo_total += 1
                 # Apenas os primeiros _PREVIEW_CARDS_LIMIT entram no JSON.
@@ -1446,13 +1487,13 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                         'nome': c.nome,
                         'status': c.status,
                         'status_display': c.get_status_display(),
-                        'sprint_nome': sprint.nome if sprint else None,
+                        'sprint_nome': c.sprint.nome if c.sprint_id else None,
                     })
             result.append({
                 'id': p.id,
                 'nome': p.nome,
                 'total_cards': cards_total,
-                'em_sprint_ativa': sprint_active,
+                'em_sprint_ativa': _sprint_is_active(sprint) or cards_em_jogo_total > 0,
                 'sprint_nome': sprint.nome if sprint else None,
                 'cards_em_jogo': cards_em_jogo,
                 'cards_em_jogo_total': cards_em_jogo_total,
@@ -1627,6 +1668,21 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         """
         return Response(historico_do_card(self.get_object()))
 
+    @action(detail=False, methods=['get'], url_path='tabela')
+    def tabela(self, request):
+        """A Tela de cards (PRD RF7): todos os cards, filtrados, ordenados e paginados.
+
+        Sem permissão própria além do piso de leitura: "os demais usuários veem
+        tudo, exceto o log" (PRD seção 3), e o recorte de setor vem do
+        `get_queryset()`. O log do card continua em `log-mudancas`, que exige
+        `view_card_log`.
+        """
+        fila = tabela_de_cards.ordenar(
+            tabela_de_cards.filtrar(self.get_queryset(), request.query_params),
+            request.query_params.get('ordem'))
+        pagina = self.paginate_queryset(fila)
+        return self.get_paginated_response(CardTabelaSerializer(pagina, many=True).data)
+
     def list(self, request, *args, **kwargs):
         """Com `?projeto=<id>&incluir_passagens=1`, o quadro de um projeto de
         sprint fechada recebe também os cards que seguiram adiante (RF9).
@@ -1701,7 +1757,97 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         if _projeto_do_fluxo_de_feedback(projeto):
             raise PermissionDenied(FEEDBACK_SOMENTE_LEITURA)
         checar_escrita_no_pai(self.request.user, projeto)
-        serializer.save(criado_por=self.request.user)
+        card = serializer.save(criado_por=self.request.user)
+        log_projeto.registrar(card.projeto, ProjetoLogAcao.CARD_CRIADO, self.request.user, card.nome)
+        if (projeto.nome.strip().lower() == self.PROJETO_DAS_DEMANDAS
+                and card.status == CardStatus.A_DESENVOLVER):
+            _avisar_painel_de_solicitacoes(card, sempre_ids=(card.criado_por_id,))
+            _avisar_aprovadores(
+                card, 'manage_projects', 'demandas', 'Nova demanda para avaliar',
+                f'"{card.nome}" entrou na fila de demandas.', autor_id=self.request.user.pk)
+
+    @action(detail=False, methods=['get'], url_path='indicadores',
+            permission_classes=[IsAuthenticated, PodeVerConteudo, HasPerm('view_metrics')])
+    def indicadores(self, request):
+        """Os indicadores novos da tela Métricas (RF6), sobre os cards dos filtros do topo.
+
+        `permission_classes` numa `@action` SUBSTITUI a lista da classe: por isso a lista
+        inteira, com `view_metrics` no fim — a mesma permissão da tela Métricas.
+        """
+        from . import indicadores
+
+        qs = tabela_de_cards.filtrar(self.get_queryset().filter(projeto__is_system=False), request.query_params)
+        return Response(indicadores.calcular(qs))
+
+    @action(detail=False, methods=['post'], url_path='encaixar')
+    def encaixar(self, request):
+        """Cria o card de um encaixe (RF5) e empurra os cards do dev, tudo ou nada.
+
+        O servidor REFAZ a conta (`views_capacidade.calcular_encaixe`) em vez de
+        confiar no que o painel mostrou: datas e status do card vêm do modo, não do
+        corpo do pedido. Os cards empurrados não passam pelo serializer — a trava de
+        data (RF2) vale para uma pessoa editando, e aqui quem muda é o encaixe — e
+        cada um deles ganha uma linha de log "Encaixe", com o motivo.
+        """
+        import datetime as dt
+
+        from django.db import transaction
+
+        from . import capacidade, views_capacidade
+
+        modo, dev, prop, _sugestoes, _devs = views_capacidade.calcular_encaixe(request)
+        hoje = timezone.localdate()
+        # Num dia FUTURO escolhido na grade, o card ainda não começou: datas previstas.
+        futuro = modo in ('agora', 'paralelo') and bool(request.data.get('inicio')) and prop['inicio'] > hoje
+        reais = (modo in ('agora', 'paralelo') and not futuro) or (modo == 'manual' and prop['inicio'] <= hoje)
+        dados = {k: v for k, v in request.data.items()
+                 if k not in ('modo', 'duracao', 'inicio', 'status', 'responsavel', 'data_inicio',
+                              'data_fim', 'data_inicio_prevista', 'data_fim_prevista')}
+        dados['responsavel'] = dev
+        fuso = timezone.get_current_timezone()
+        if reais:
+            dados['status'] = CardStatus.EM_DESENVOLVIMENTO
+            dados['data_inicio'] = timezone.now()
+            dados['data_fim'] = timezone.make_aware(
+                dt.datetime.combine(prop['fim'], dt.time(18, 0)), fuso)
+        else:
+            dados['status'] = CardStatus.A_DESENVOLVER
+            dados['data_inicio_prevista'] = prop['inicio']
+            dados['data_fim_prevista'] = prop['fim']
+        serializer = self.get_serializer(data=dados)
+        serializer.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            self.perform_create(serializer)
+            card = serializer.instance
+            mudanca_de_data.registrar_encaixe(card, request.user, 'criado', modo=modo)
+            ids = [e['id'] for e in prop['empurrados']]
+            atuais = {c.pk: c for c in Card.objects.select_for_update(of=('self',))
+                      .select_related('projeto').filter(pk__in=ids)}
+            for e in prop['empurrados']:
+                outro = atuais.get(e['id'])
+                if outro is None:
+                    continue
+                # Empurrar é escrever no card do outro: vale o mesmo gate de quem edita (um projeto
+                # recebido só para leitura não pode ter as datas mexidas por aqui). Falhou, desfaz tudo.
+                checar_escrita_no_pai(request.user, outro.projeto)
+                campo_ini, campo_fim = capacidade.campos_do_intervalo(outro)
+                for campo, novo_dia in ((campo_ini, e['inicio_depois']), (campo_fim, e['fim_depois'])):
+                    if campo is None:
+                        continue
+                    atual = getattr(outro, campo)
+                    hora = (timezone.localtime(atual).time() if isinstance(atual, dt.datetime) else None)
+                    setattr(outro, campo, timezone.make_aware(dt.datetime.combine(novo_dia, hora), fuso)
+                            if hora is not None else novo_dia)
+                outro._request_user = request.user
+                outro._log_acao = CardMudancaAcao.ENCAIXE
+                outro._log_motivo = f'Empurrado pelo encaixe do card "{card.nome}".'
+                outro._log_aprovado_por = 'Automático'
+                outro.save()
+                mudanca_de_data.registrar_encaixe(outro, request.user, 'empurrado', modo=modo)
+        saida = self.get_serializer(card).data
+        return Response({'card': saida, 'empurrados': len(prop['empurrados'])},
+                        status=status.HTTP_201_CREATED)
 
     # Nome dos dois projetos sistemicos deste fluxo. Vivem aqui como constante
     # porque o nome E o identificador: nao ha flag no card dizendo "isto e uma
@@ -1824,6 +1970,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             Card.objects.select_related('projeto', 'sprint')
             .only(
                 'id', 'nome', 'status', 'area', 'tipo', 'responsavel',
+                'prioridade', 'solicitante_nome', 'contato_nome',
                 'data_inicio', 'data_fim', 'finalizado_em',
                 'segundos_corridos_desenvolvimento', 'dias_uteis_desenvolvimento',
                 'minutos_uteis_desenvolvimento',
@@ -2919,6 +3066,34 @@ def _avisar_painel_de_solicitacoes(card, sempre_ids=()):
     transaction.on_commit(lambda: broadcast_solicitacoes_changed(card, sempre_ids=ids))
 
 
+def _avisar_aprovadores(card, perm, aba, titulo, mensagem, autor_id=None):
+    """Põe no sino de quem aprova que há um pedido esperando (PRD RF9).
+
+    Usa `CARD_UPDATED`, o tipo que já vem ligado, como `_notificar_solicitante`.
+    `metadata.abrir` é o que faz o clique abrir o painel Aprovações.
+    """
+    def enviar():
+        from apps.accounts.permissions import usuarios_com_perm_qs
+
+        from .notification_utils import send_notification
+        from .signals import usuarios_que_alcancam
+
+        try:
+            destinatarios = usuarios_que_alcancam(
+                usuarios_com_perm_qs(perm), card).exclude(pk=autor_id)
+            for user_id in destinatarios.values_list('id', flat=True):
+                send_notification(
+                    user_id=user_id, tipo=NotificationType.CARD_UPDATED,
+                    titulo=titulo, mensagem=mensagem,
+                    card_id=card.pk, project_id=card.projeto_id,
+                    metadata={'abrir': 'aprovacoes', 'aba': aba, 'card_nome': card.nome})
+        except Exception:
+            # Efeito colateral: o pedido já foi gravado.
+            logger.exception('Falha ao avisar aprovadores: card=%s', card.pk)
+
+    transaction.on_commit(enviar)
+
+
 def _avisar_painel_apos_update(resposta, card_antes, solicitante_id):
     """Aviso do painel depois de um PATCH/PUT numa das duas filas.
 
@@ -2975,12 +3150,13 @@ class CardDueDateChangeRequestViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         card = serializer.validated_data.get('card')
         requested_date = serializer.validated_data.get('requested_date')
+        campo = serializer.validated_data.get('campo') or CardDataCampo.DATA_FIM
         from rest_framework.exceptions import ValidationError, PermissionDenied
 
         if not card:
             raise ValidationError({'card': 'Card é obrigatório.'})
 
-        card = Card.objects.select_related('sprint').get(pk=card.pk)
+        card = Card.objects.select_related('sprint', 'projeto').get(pk=card.pk)
 
         # Pedir reajuste de prazo é abrir um registro dentro do card, e o card
         # vem por id do cliente. A checagem de `responsavel` abaixo já cobre
@@ -2988,11 +3164,17 @@ class CardDueDateChangeRequestViewSet(viewsets.ModelViewSet):
         # A atribuído a um card que o setor B cedeu apenas para LEITURA.
         checar_escrita_no_pai(self.request.user, card)
 
-        if card.responsavel_id != self.request.user.id:
+        # Quem aprova pede por qualquer card (e o pedido vale na hora); os demais,
+        # só pelos que são seus.
+        quem_aprova = self.request.user.has_perm('accounts.approve_due_date_requests')
+        if card.responsavel_id != self.request.user.id and not quem_aprova:
             raise PermissionDenied('Você só pode solicitar mudança de data para cards atribuídos a você.')
 
-        if not card.data_fim:
-            raise ValidationError({'card': 'Este card não possui prazo de entrega registrado.'})
+        # Só se pede mudança de data JÁ SALVA; a primeira vez é livre (RF2).
+        if getattr(card, campo) is None:
+            raise ValidationError({
+                'campo': f'"{CardDataCampo(campo).label}" ainda não foi preenchida: '
+                         'preencha-a no card, sem pedir mudança.'})
 
         if card.status in (CardStatus.FINALIZADO, CardStatus.INVIABILIZADO):
             raise ValidationError({
@@ -3001,10 +3183,38 @@ class CardDueDateChangeRequestViewSet(viewsets.ModelViewSet):
 
         if not requested_date:
             raise ValidationError({'requested_date': 'requested_date é obrigatório.'})
+        if not (serializer.validated_data.get('reason') or '').strip():
+            raise ValidationError({'reason': 'Informe o motivo da mudança.'})
 
-        obj = serializer.save(requested_by=self.request.user)
+        novo = mudanca_de_data.valor_para_o_campo(campo, requested_date)
+        if not mudanca_de_data.mudou(getattr(card, campo), novo):
+            raise ValidationError({'requested_date': 'A nova data é igual à atual.'})
+        # Data prevista de fim não pode ficar antes da de início (o banco também barra).
+        if campo == CardDataCampo.DATA_FIM_PREVISTA and card.data_inicio_prevista and novo < card.data_inicio_prevista:
+            raise ValidationError({'requested_date': 'A Data Fim Prevista não pode ser anterior à Data Início Prevista.'})
+        if campo == CardDataCampo.DATA_INICIO_PREVISTA and card.data_fim_prevista and novo > card.data_fim_prevista:
+            raise ValidationError({'requested_date': 'A Data Início Prevista não pode ser posterior à Data Fim Prevista.'})
+        if CardDueDateChangeRequest.objects.filter(
+                card=card, campo=campo, status='pending').exists():
+            raise ValidationError({'campo': 'Já há uma mudança pendente para esta data.'})
+
+        with transaction.atomic():
+            obj = serializer.save(requested_by=self.request.user, campo=campo)
+            mudanca_de_data.registrar_evento(
+                card, campo, CardMudancaAcao.SOLICITACAO, self.request.user,
+                antes=getattr(card, campo), depois=novo, motivo=obj.reason)
+            if quem_aprova:
+                _aplicar_mudanca_de_data(obj, self.request.user, automatico=True)
+        if quem_aprova:
+            _avisar_painel_de_solicitacoes(card, sempre_ids=(obj.requested_by_id,))
+            return
         # +1 na fila: o painel de toda sessão aberta ganha a linha sem F5.
         _avisar_painel_de_solicitacoes(card, sempre_ids=(obj.requested_by_id,))
+        _avisar_aprovadores(
+            card, 'approve_due_date_requests', 'datas',
+            'Mudança de data para aprovar',
+            f'Há um pedido de nova data para "{card.nome}".',
+            autor_id=self.request.user.pk)
 
     def update(self, request, *args, **kwargs):
         # A avaliação (status) muda pelas actions approve/reject. PATCH/PUT direto
@@ -3064,33 +3274,10 @@ class CardDueDateChangeRequestViewSet(viewsets.ModelViewSet):
         checar_escrita_no_pai(request.user, req.card)
 
         with transaction.atomic():
-            card = Card.objects.select_for_update(of=('self',)).select_related('sprint').get(pk=req.card_id)
-            if not card.data_fim:
-                return Response({'detail': 'Card não possui data_fim atual.'}, status=status.HTTP_400_BAD_REQUEST)
-
-            old_dt = card.data_fim
-            new_dt = req.requested_date
-            if timezone.is_naive(new_dt):
-                new_dt = timezone.make_aware(new_dt, timezone.get_current_timezone())
-            if old_dt and timezone.is_aware(old_dt) and timezone.is_aware(new_dt):
-                new_dt = new_dt.astimezone(old_dt.tzinfo)
-
-            card.data_fim = new_dt
-            card.save()
-
-            req.status = 'approved'
-            req.reviewed_by = request.user
-            req.reviewed_at = timezone.now()
-            req.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'updated_at'])
-
-        motivo = (req.reason or '').strip()
-        motivo_txt = f"\n\nMotivo: {motivo}" if motivo else ""
-        CardLog.objects.create(
-            card=card,
-            tipo_evento=CardLogEventType.ALTERACAO,
-            descricao=f"Solicitação aprovada: prazo de entrega alterado de {old_dt} para {new_dt}.{motivo_txt}",
-            usuario=request.user,
-        )
+            card = _aplicar_mudanca_de_data(req, request.user, automatico=False)
+            if card is None:
+                return Response({'detail': 'O card não tem mais esta data preenchida.'},
+                                status=status.HTTP_400_BAD_REQUEST)
 
         # -1 na fila. Fora do `with transaction.atomic()` de propósito (ver o
         # helper): dentro dele o cliente refaria o GET e leria a linha ainda
@@ -3109,16 +3296,81 @@ class CardDueDateChangeRequestViewSet(viewsets.ModelViewSet):
         if req.status != 'pending':
             return Response({'detail': 'Esta solicitação não está pendente.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        req.status = 'rejected'
-        req.reviewed_by = request.user
-        req.reviewed_at = timezone.now()
-        req.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'updated_at'])
+        # O motivo da recusa fica na solicitação e no log do card (PRD RF2).
+        motivo = str(request.data.get('reason') or '').strip()
+        if not motivo:
+            return Response({'reason': ['Informe o motivo da recusa.']},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            req.status = 'rejected'
+            req.reviewed_by = request.user
+            req.reviewed_at = timezone.now()
+            req.review_reason = motivo
+            req.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'review_reason', 'updated_at'])
+            mudanca_de_data.registrar_evento(
+                req.card, req.campo, CardMudancaAcao.RECUSA, request.user,
+                antes=getattr(req.card, req.campo),
+                depois=mudanca_de_data.valor_para_o_campo(req.campo, req.requested_date),
+                motivo=motivo)
 
         # -1 na fila: a linha some do painel de todo mundo que a via.
         _avisar_painel_de_solicitacoes(req.card, sempre_ids=(req.requested_by_id,))
 
         serializer = self.get_serializer(req)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+def _aplicar_mudanca_de_data(req, aprovador, automatico):
+    """Aprova `req`: a data pedida passa a valer no card, e o log diz quem e como.
+
+    Devolve o card, ou None se a data já não está preenchida (não há o que mudar).
+    `automatico` é o pedido de quem aprova: vale na hora, sem fila.
+    """
+    from rest_framework.exceptions import ValidationError
+
+    card = Card.objects.select_for_update(of=('self',)).select_related('sprint').get(pk=req.card_id)
+    antigo = getattr(card, req.campo)
+    if antigo is None:
+        return None
+    # O pedido foi feito num card como ele estava. Entre o pedido e a decisão o card pode ter
+    # sido encerrado ou ter outra data de início/fim: aprovar às cegas reescreveria prazo de
+    # card finalizado ou deixaria o fim antes do início.
+    if card.status in CARD_STATUS_FECHADOS:
+        raise ValidationError({'detail': 'O card já foi encerrado: a data dele não muda mais.'})
+    novo = mudanca_de_data.valor_para_o_campo(req.campo, req.requested_date)
+    pares = {'data_fim_prevista': ('data_inicio_prevista', 'data_fim_prevista'),
+             'data_inicio_prevista': ('data_inicio_prevista', 'data_fim_prevista'),
+             'data_fim': ('data_inicio', 'data_fim'), 'data_inicio': ('data_inicio', 'data_fim')}[req.campo]
+    valores = {c: (novo if c == req.campo else getattr(card, c)) for c in pares}
+    if all(v is not None for v in valores.values()) and valores[pares[1]] < valores[pares[0]]:
+        raise ValidationError({'detail': 'Com essa data o fim ficaria antes do início do card.'})
+    setattr(card, req.campo, novo)
+    # O log de mudanças (RF3) lê estes três atributos no `save`.
+    card._request_user = aprovador
+    card._log_acao = CardMudancaAcao.APROVACAO
+    card._log_motivo = (req.reason or '').strip()
+    card._log_aprovado_por = 'Automático' if automatico else (
+        aprovador.get_full_name() or aprovador.username)
+    card.save()
+
+    req.status = 'approved'
+    req.reviewed_by = aprovador
+    req.reviewed_at = timezone.now()
+    req.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'updated_at'])
+
+    motivo = (req.reason or '').strip()
+    motivo_txt = f"\n\nMotivo: {motivo}" if motivo else ""
+    quem = 'aprovada automaticamente' if automatico else 'aprovada'
+    CardLog.objects.create(
+        card=card,
+        tipo_evento=CardLogEventType.ALTERACAO,
+        descricao=(f"Solicitação {quem}: {CardDataCampo(req.campo).label} alterada de "
+                   f"{mudanca_de_data.texto_da_data(antigo)} para "
+                   f"{mudanca_de_data.texto_da_data(novo)}.{motivo_txt}"),
+        usuario=aprovador,
+    )
+    return card
 
 
 def _formatar_data_local(dt):
@@ -3240,6 +3492,11 @@ class CardReopenRequestViewSet(viewsets.ModelViewSet):
         # reabertura, o painel de Demandas/Solicitações atualiza sem F5 — nas
         # outras abas de quem pediu e na sessão de quem aprova.
         _avisar_painel_de_solicitacoes(card, sempre_ids=(obj.requested_by_id,))
+        _avisar_aprovadores(
+            card, 'approve_card_reopen', 'reaberturas',
+            'Reabertura para aprovar',
+            f'Há um pedido para reabrir "{card.nome}".',
+            autor_id=self.request.user.pk)
 
     def update(self, request, *args, **kwargs):
         # A avaliação (status) muda pelas actions approve/reject. PATCH/PUT

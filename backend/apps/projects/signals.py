@@ -566,6 +566,18 @@ def card_created_or_updated(sender, instance, created, **kwargs):
                     old_date = old_data.get('data_fim').strftime('%d/%m/%Y') if old_data.get('data_fim') else 'Não definida'
                     new_date = instance.data_fim.strftime('%d/%m/%Y') if instance.data_fim else 'Não definida'
                     changes.append(f'Prazo de Entrega: {old_date} → {new_date}')
+
+                # Card empurrado por um encaixe (RF5): as datas PREVISTAS também andam, e só esta
+                # linha do tempo as mostra para quem abre o card. As previstas não entram na lista
+                # geral porque um pedido de mudança aprovado já escreve a própria linha.
+                if getattr(instance, '_log_acao', None) == 'encaixe' or getattr(instance, '_empurrao_por_atraso', False):
+                    from .log_mudancas import CAMPOS as campos_do_log, foto as foto_do_card
+                    antes = getattr(instance, '_foto_log', None) or {}
+                    depois = foto_do_card(instance)
+                    for campo in ('data_inicio_prevista', 'data_fim_prevista'):
+                        if antes.get(campo) != depois.get(campo):
+                            changes.append(f'{campos_do_log[campo][0]}: '
+                                           f'{antes.get(campo) or "Não definida"} → {depois.get(campo) or "Não definida"}')
                 
                 # Verificar se card_comment mudou (tratando None e string vazia como equivalentes)
                 old_card_comment = str(old_data.get('card_comment')) if old_data.get('card_comment') else ''
@@ -746,6 +758,10 @@ def card_created_or_updated(sender, instance, created, **kwargs):
             # Criar mensagem com as mudanças
             if changes:
                 mensagem = f'O card "{instance.nome}" foi atualizado:\n' + '\n'.join(f'• {change}' for change in changes)
+                # Encaixe: quem abre o card precisa ver POR QUE a data andou, não só que andou.
+                if (getattr(instance, '_log_acao', None) == 'encaixe' or getattr(instance, '_empurrao_por_atraso', False)) \
+                        and getattr(instance, '_log_motivo', ''):
+                    mensagem += f'\n\nMotivo: {instance._log_motivo}'
             else:
                 mensagem = f'O card "{instance.nome}" foi atualizado.'
             

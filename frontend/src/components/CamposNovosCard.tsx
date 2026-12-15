@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { CampoDeData } from '@/lib/datasTravadas';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { FilterSelect } from '@/components/ui/filter-select';
@@ -50,7 +51,10 @@ export function CamposNovosCard({
   podeEditarPrazo,
   prazoJaGravado,
   piscarFaltantes,
+  travadas = [],
+  acaoDaData,
   erros,
+  semDatasPrevistas = false,
 }: {
   valores: ValoresCamposNovos;
   onChange: (parcial: Partial<ValoresCamposNovos>) => void;
@@ -66,7 +70,13 @@ export function CamposNovosCard({
    *  Prioridade também são obrigatórias e mostram só o asterisco, e os campos
    *  novos seguem o mesmo padrão. */
   piscarFaltantes: boolean;
+  /** Datas já salvas: aparecem travadas (RF2) e só mudam por pedido. */
+  travadas?: CampoDeData[];
+  /** O que mostrar sob uma data travada (cadeado, selo e botão de pedir). */
+  acaoDaData?: (campo: CampoDeData) => ReactNode;
   erros?: Partial<Record<keyof ValoresCamposNovos, string>>;
+  /** Esconde Início e Fim previstos: no encaixe (RF5) elas saem do modo escolhido. */
+  semDatasPrevistas?: boolean;
 }) {
   const [solicitantes, setSolicitantes] = useState<SolicitantesResposta | null>(null);
   const [falhaSolicitantes, setFalhaSolicitantes] = useState(false);
@@ -147,6 +157,7 @@ export function CamposNovosCard({
       <div className="grid grid-cols-2 gap-[16px]">
         {/* Duas colunas, e o prazo numa linha própria: o rótulo "Prazo para o
             solicitante" é longo e quebrava ao lado de outro campo. */}
+        {!semDatasPrevistas && (<>
         <div className="space-y-[8px]">
           <Label htmlFor="card-inicio-previsto">Início previsto</Label>
           <Input
@@ -154,8 +165,9 @@ export function CamposNovosCard({
             type="date"
             value={valores.data_inicio_prevista}
             onChange={(e) => onChange({ data_inicio_prevista: e.target.value })}
-            disabled={desabilitado}
+            disabled={desabilitado || travadas.includes('data_inicio_prevista')}
           />
+          {acaoDaData?.('data_inicio_prevista')}
           <Erro texto={erros?.data_inicio_prevista} />
         </div>
         <div className="space-y-[8px]">
@@ -165,10 +177,12 @@ export function CamposNovosCard({
             type="date"
             value={valores.data_fim_prevista}
             onChange={(e) => onChange({ data_fim_prevista: e.target.value })}
-            disabled={desabilitado}
+            disabled={desabilitado || travadas.includes('data_fim_prevista')}
           />
+          {acaoDaData?.('data_fim_prevista')}
           <Erro texto={erros?.data_fim_prevista} />
         </div>
+        </>)}
         <div className="col-span-2 space-y-[8px]">
           <Label htmlFor="card-prazo-solicitante">Prazo para o solicitante</Label>
           <Input

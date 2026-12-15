@@ -785,17 +785,20 @@ class Card(models.Model):
         if self.projeto_id:
             self.setor_id, sprint_do_projeto = Project.objects.filter(
                 pk=self.projeto_id).values_list('setor_id', 'sprint_id').first()
-            anterior = None if self._state.adding else (
-                Card.objects.filter(pk=self.pk).values_list('projeto_id', flat=True).first())
-            if self._state.adding:
-                # Nasce na sprint informada, se o projeto está nela (a tela de
-                # uma sprint planejada, p.ex.); senão, onde o projeto está.
-                informada = self.sprint_id and ProjetoSprint.objects.filter(
-                    projeto_id=self.projeto_id, sprint_id=self.sprint_id).exists()
+            anterior, sprint_anterior = (None, None) if self._state.adding else (
+                Card.objects.filter(pk=self.pk)
+                .values_list('projeto_id', 'sprint_id').first() or (None, None))
+            if (self._state.adding or anterior != self.projeto_id
+                    or self.sprint_id is None):
+                # Fica na sprint informada agora, se o projeto está nela (a tela
+                # de uma sprint planejada, o aceite de uma demanda); senão, onde
+                # o projeto está.
+                informada = (
+                    self.sprint_id and self.sprint_id != sprint_anterior
+                    and ProjetoSprint.objects.filter(
+                        projeto_id=self.projeto_id, sprint_id=self.sprint_id).exists())
                 if not informada:
                     self.sprint_id = sprint_do_projeto
-            elif anterior != self.projeto_id or self.sprint_id is None:
-                self.sprint_id = sprint_do_projeto
             # Salvamento parcial que troca o projeto leva os dois espelhos junto;
             # sem isto o card ficava no projeto novo com a sprint do antigo.
             parciais = kwargs.get('update_fields')
@@ -1120,12 +1123,32 @@ class CardDateChangeRequestStatus(models.TextChoices):
     REJECTED = 'rejected', 'Recusado'
 
 
+class CardDataCampo(models.TextChoices):
+    """As quatro datas que travam depois de preenchidas (PRD RF2)."""
+    DATA_INICIO = 'data_inicio', 'Data e Hora de Início'
+    DATA_FIM = 'data_fim', 'Prazo de Entrega'
+    DATA_INICIO_PREVISTA = 'data_inicio_prevista', 'Data Início Prevista'
+    DATA_FIM_PREVISTA = 'data_fim_prevista', 'Data Fim Prevista'
+
+
+# As duas previstas são `DateField`; as reais, `DateTimeField`. A solicitação guarda
+# sempre um instante e converte para dia ao aplicar.
+CAMPOS_DE_DATA_SOMENTE_DIA = {'data_inicio_prevista', 'data_fim_prevista'}
+
+
 class CardDueDateChangeRequest(models.Model):
     """
-    Solicitação de alteração de data de entrega (data_fim) do card.
+    Solicitação de mudança de uma das quatro datas do card (PRD RF2).
 
-    Avaliada por supervisor/admin. Em aprovação, a data e hora solicitadas passam a ser o novo data_fim.
+    Nasceu só para o `data_fim` e por isso o nome. `campo` diz qual data; o padrão
+    `data_fim` mantém as linhas antigas valendo. Aprovada, a data pedida passa a
+    valer no card; recusada, nada muda e `review_reason` guarda o porquê.
+    Pedido de quem aprova é aprovado na hora, já no `perform_create`.
     """
+    campo = models.CharField(
+        max_length=25, choices=CardDataCampo.choices, default=CardDataCampo.DATA_FIM,
+        verbose_name='Data a mudar')
+    review_reason = models.TextField(blank=True, default='', verbose_name='Motivo da recusa')
     card = models.ForeignKey(
         Card,
         on_delete=models.CASCADE,
@@ -1896,6 +1919,53 @@ class CardMudanca(models.Model):
 
     def __str__(self):
         return f'{self.card_nome}: {self.campo_rotulo} ({self.criado_em:%d/%m/%Y %H:%M})'
+
+
+class ProjetoLogAcao(models.TextChoices):
+    CRIADO = 'criado', 'Projeto criado'
+    EDITADO = 'editado', 'Edição'
+    ARQUIVADO = 'arquivado', 'Arquivado'
+    DESARQUIVADO = 'desarquivado', 'Desarquivado'
+    CARD_CRIADO = 'card_criado', 'Card criado'
+    DONO = 'dono', 'Dono'
+    SEGUNDO_DONO = 'segundo_dono', 'Segundo dono'
+
+
+class ProjetoLog(models.Model):
+    """O que aconteceu com o projeto: criação, edições, (des)arquivamento, cards
+    criados nele e troca de Dono (PRD RF9 e RF13). Só se acrescenta.
+
+    Como o log do card, guarda o número e o NOME do projeto e de quem agiu, como
+    estavam na hora, e não FK: apagar o projeto ou o usuário não pode apagar nem
+    alterar o rastro. O projeto é um só entre as sprints, então o log também é.
+    """
+    criado_em = models.DateTimeField(default=timezone.now, editable=False, db_index=True)
+    projeto_pk = models.PositiveBigIntegerField(db_index=True, verbose_name='Projeto')
+    projeto_nome = models.CharField(max_length=200, blank=True)
+    usuario_pk = models.PositiveBigIntegerField(null=True, blank=True)
+    usuario_nome = models.CharField(max_length=150, blank=True)
+    acao = models.CharField(max_length=20, choices=ProjetoLogAcao.choices)
+    # O que mudou, já em texto de leitura ("Descrição", "Card: Fulano").
+    detalhe = models.CharField(max_length=255, blank=True)
+    valor_anterior = models.TextField(blank=True)
+    valor_novo = models.TextField(blank=True)
+
+    class Meta:
+        verbose_name = 'Log do projeto'
+        verbose_name_plural = 'Log dos projetos'
+        ordering = ['-criado_em', '-id']
+        indexes = [models.Index(fields=['projeto_pk', '-criado_em'], name='projetolog_projeto_data')]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise LogImutavelError('O log do projeto não pode ser editado.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise LogImutavelError('O log do projeto não pode ser apagado.')
+
+    def __str__(self):
+        return f'{self.projeto_nome}: {self.get_acao_display()} ({self.criado_em:%d/%m/%Y %H:%M})'
 
 
 class CardSprintHistorico(models.Model):

@@ -67,8 +67,23 @@ export function formatDate(dateString: string): string {
 export function formatDateTime(dateTimeString: string): string {
   if (!dateTimeString) return 'N/A';
   
-  // Se está no formato YYYY-MM-DDTHH:mm ou YYYY-MM-DD HH:mm:ss
-  // Parsear manualmente para evitar problemas de timezone
+  // Com fuso explícito ("Z" ou "-03:00"), o instante é conhecido: mostra-se no horário de
+  // Brasília, que é o da aplicação. Ler só os dígitos, como o ramo abaixo faz, mostrava a hora
+  // UTC de uma notificação em tempo real ("16:59" para um evento das 13:59).
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/.test(dateTimeString)) {
+    const instante = new Date(dateTimeString);
+    if (isNaN(instante.getTime())) return 'N/A';
+    return instante.toLocaleString('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  // Sem fuso, no formato YYYY-MM-DDTHH:mm: lido como está, para evitar deslocamento por fuso.
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(dateTimeString)) {
     const [datePart, timePart] = dateTimeString.split('T');
     const [year, month, day] = datePart.split('-').map(Number);

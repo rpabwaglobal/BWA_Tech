@@ -178,6 +178,8 @@ Há migrações que alteram dados existentes (avisos antigos marcados como lidos
 3. Reiniciar o worker e o beat do Celery (avisos de prazo e listas do Portal).
 4. Montar o histórico de sprints (abaixo).
 5. Avisar o time: card novo exige Solicitante, Contato, Prioridade, Área e Tipo.
+5b. **Depois** de subir a versão: reinicie o worker **e o beat** do Celery (o worker não recarrega) para a tarefa `empurrar_atrasos_do_dia` (08:00, todo dia) existir. Ela empurra as datas previstas dos cards a desenvolver que ficam atrás de um card atrasado em andamento; para ver o que ela faria sem gravar: `python manage.py empurrar_atrasos` (com `--executar` grava). É idempotente: rodar duas vezes no mesmo dia não anda duas vezes.
+6. **Antes** de publicar, avisar quem vai esbarrar na trava de datas (RF2): `python manage.py avisar_datas_travadas --quando <dia da publicação>` faz o ensaio e conta as pessoas; com `--executar` envia o aviso. Rode uma vez só: não há controle de "já avisado". No dia da publicação, toda data já salva fica travada.
 
 ### Montar o histórico de sprints dos cards antigos
 

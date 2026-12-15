@@ -21,6 +21,7 @@ import { ChevronDown, Loader2, Search } from 'lucide-react';
 import { sprintService, type Sprint } from '@/services/sprintService';
 import { projectService, type Project } from '@/services/projectService';
 import { ROUTES } from '@/routes';
+import { abrirDemandas } from '@/lib/demandas';
 import { cn } from '@/lib/utils';
 
 type Props = {
@@ -64,10 +65,13 @@ export function QuickCreateCardModal({ isOpen, onClose }: Props) {
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [sprintSearch, setSprintSearch] = useState('');
   const [projectSearch, setProjectSearch] = useState('');
+  // "Demandas recebidas" (PRD RF9): o pedido ainda não tem sprint nem projeto.
+  const [demandaRecebida, setDemandaRecebida] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     let mounted = true;
+    setDemandaRecebida(false);
     setLoading(true);
     setError('');
     setSelectedSprintId('');
@@ -184,6 +188,11 @@ export function QuickCreateCardModal({ isOpen, onClose }: Props) {
   const selectedProject = projectsOfSprint.find((p) => String(p.id) === selectedProjectId);
 
   const handleContinue = () => {
+    if (demandaRecebida) {
+      onClose();
+      abrirDemandas('nova');
+      return;
+    }
     if (!selectedProjectId) return;
     onClose();
     navigate(`${ROUTES.projeto(selectedProjectId)}?newCard=1`);
@@ -211,7 +220,24 @@ export function QuickCreateCardModal({ isOpen, onClose }: Props) {
           </DialogDescription>
         </DialogHeader>
 
-        {loading ? (
+        <div className="space-y-2">
+          <Label>Status</Label>
+          <select
+            className="flex h-9 w-full rounded-md border border-[var(--color-border)] bg-transparent px-3 text-sm"
+            value={demandaRecebida ? 'demanda' : 'sprint'}
+            onChange={(e) => setDemandaRecebida(e.target.value === 'demanda')}
+          >
+            <option value="sprint">Card da sprint (escolher sprint e projeto)</option>
+            <option value="demanda">Demandas recebidas (vai para Aprovações)</option>
+          </select>
+        </div>
+
+        {demandaRecebida ? (
+          <p className="text-sm text-[var(--color-muted-foreground)]">
+            A demanda entra na fila de Aprovações. Quem avalia aceita, escolhendo sprint e
+            projeto, ou recusa.
+          </p>
+        ) : loading ? (
           <div className="flex items-center justify-center py-6">
             <Loader2 className="h-5 w-5 animate-spin text-[var(--color-muted-foreground)]" />
           </div>
@@ -363,7 +389,7 @@ export function QuickCreateCardModal({ isOpen, onClose }: Props) {
             type="button"
             size="lg"
             onClick={handleContinue}
-            disabled={!selectedProjectId || loading}
+            disabled={demandaRecebida ? false : !selectedProjectId || loading}
             className="flex-1 text-base"
           >
             Continuar

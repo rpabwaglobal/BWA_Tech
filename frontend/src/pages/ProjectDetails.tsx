@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { hasPermission } from '@/lib/permissions';
 import { useSprintKanbanWebSocket } from '@/hooks/useSprintKanbanWebSocket';
@@ -65,7 +65,14 @@ import {
   CARD_AREAS_ATUAIS, CARD_AREAS_ANTIGAS, CARD_TYPES_ATUAIS, CARD_TYPES_ANTIGOS,
   CARD_PRIORITIES_ATUAIS, CARD_PRIORITIES_ANTIGAS, opcoesDoCampo, ehOpcaoAtual,
 } from '@/services/cardService';
+import { LogDoProjetoDialog } from '@/components/LogDoProjetoDialog';
+import {
+  CABECALHO_DA_EXPORTACAO, filtrarPorSprintEStatus, linhasDaExportacao, sprintsDosCards,
+} from '@/lib/projetoAberto';
+import { exportCardsToCSV, exportCardsToXLSX } from '@/lib/exportCards';
 import { CamposNovosCard } from '@/components/CamposNovosCard';
+import { SolicitarMudancaDeData } from '@/components/SolicitarMudancaDeData';
+import { datasTravadas, impedimentoParaConcluir } from '@/lib/datasTravadas';
 import { DescricaoDoCard } from '@/components/DescricaoDoCard';
 import { CAMPOS_NOVOS_VAZIOS } from '@/lib/camposNovos';
 import type { CardLink } from '@/services/cardService';
@@ -74,6 +81,7 @@ import { kanbanStageService } from '@/services/kanbanStageService';
 import { cardPinService } from '@/services/cardPinService';
 import type { KanbanStage as KanbanStageType } from '@/services/kanbanStageService';
 import { ROUTES } from '@/routes';
+import { estadoAoVoltar, lerRetorno } from '@/lib/voltar';
 import type { Project } from '@/services/projectService';
 import type { Card as CardType } from '@/services/cardService';
 import type { Sprint } from '@/services/sprintService';
@@ -148,7 +156,7 @@ import {
 import type { PedidoFeedbackResumo } from '@/services/pedidoFeedbackService';
 import { CardFeedbackSection } from '@/components/CardFeedbackSection';
 import { FeedbackConsolidadoDialog } from '@/components/FeedbackConsolidadoDialog';
-import { dadosBasicosFaltando, NOME_DO_DADO } from '@/lib/camposNovos';
+import { dadosBasicosFaltando, explicarPendencias, NOME_DO_DADO } from '@/lib/camposNovos';
 
 const DEFAULT_PROJECT_STAGES = [
   {
@@ -940,6 +948,8 @@ function requiredHighlight(missing: boolean): string {
 export default function ProjectDetails() {
   const { id, cardId } = useParams<{ id: string; cardId?: string }>();
   const navigate = useNavigate();
+  // Aberto por "Gerenciar Projetos": o botão volta para a lista, e não só um passo no histórico.
+  const retornoDaLista = lerRetorno(useLocation().state);
   const { user } = useAuth();
   const [project, setProject] = useState<Project | null>(null);
   const [sprint, setSprint] = useState<Sprint | null>(null);
@@ -1168,6 +1178,7 @@ export default function ProjectDetails() {
   const [cardFormLoading, setCardFormLoading] = useState(false);
   const [cardFormError, setCardFormError] = useState('');
   const [dueDateRequestOpen, setDueDateRequestOpen] = useState(false);
+  const [dueDateRequestCampo, setDueDateRequestCampo] = useState<string>('data_fim');
   // Reabertura é o espelho invertido do pedido de data: só existe para card
   // FECHADO, então mora ao lado dele mas nunca aparece junto.
   const [reopenRequestOpen, setReopenRequestOpen] = useState(false);
@@ -1249,6 +1260,10 @@ export default function ProjectDetails() {
   const [cardPriorityFilter, setCardPriorityFilter] = useState<string>('');
   const [cardTypeFilter, setCardTypeFilter] = useState<string>('');
   const [cardSearchQuery, setCardSearchQuery] = useState<string>('');
+  // Projeto aberto (RF9): filtros de sprint e de status, exportação e log do projeto.
+  const [cardSprintFilter, setCardSprintFilter] = useState<string>('');
+  const [cardStatusFilter, setCardStatusFilter] = useState<string>('');
+  const [logDoProjetoAberto, setLogDoProjetoAberto] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -1410,7 +1425,10 @@ export default function ProjectDetails() {
   }, [isSupportProject, cardPriorityFilter]);
 
   const getCardsByStage = (stageId: string) => {
-    let filtered = cards.filter((card) => card.status === stageId);
+    let filtered = filtrarPorSprintEStatus(
+      cards.filter((card) => card.status === stageId),
+      { sprint: cardSprintFilter, status: cardStatusFilter },
+    );
 
     // Busca por texto (nome, descrição, responsável, área, tipo)
     if (cardSearchQuery.trim()) {
@@ -1446,6 +1464,24 @@ export default function ProjectDetails() {
     return filtered;
   };
 
+  /** Os cards que o quadro mostra agora, de todas as colunas: é o que se exporta. */
+  const cardsFiltrados = () => stages.flatMap((stage) => getCardsByStage(stage.id));
+
+  const exportarCards = async (formato: 'xlsx' | 'csv') => {
+    const base = `${(project?.nome ?? 'projeto').replace(/[\\/:*?"<>|]/g, '_')}-cards`;
+    const rows = linhasDaExportacao(cardsFiltrados());
+    if (formato === 'csv') {
+      exportCardsToCSV({
+        filename: `${base}.csv`, headers: CABECALHO_DA_EXPORTACAO, rows, delimiter: ';',
+      });
+    } else {
+      await exportCardsToXLSX({
+        filename: `${base}.xlsx`, headers: CABECALHO_DA_EXPORTACAO, rows,
+        sheetName: project?.nome ?? 'Cards',
+      });
+    }
+  };
+
   const handleDragStart = (event: { active: { id: string | number } }) => {
     const { active } = event;
     const card = cards.find((c) => c.id.toString() === active.id.toString());
@@ -1467,11 +1503,6 @@ export default function ProjectDetails() {
   };
 
   // Calcular sugestão de data de entrega baseada na estimativa de complexidade
-  // Função para capitalizar a primeira letra
-  const capitalizeFirst = (str: string): string => {
-    return str.charAt(0).toUpperCase() + str.slice(1);
-  };
-
   // Função para obter o nome da etapa em português
   const getStageLabel = (stageId: string): string => {
     const stage = stages.find((s) => s.id === stageId);
@@ -1787,6 +1818,13 @@ export default function ProjectDetails() {
 
     // Se está mudando para "finalizado", validar dados obrigatórios primeiro
     if (newStageId === 'finalizado') {
+      // Pedido de data pendente: o supervisor decide antes (o servidor também recusa).
+      const impedimento = impedimentoParaConcluir(card);
+      if (impedimento) {
+        setAlertMessage(impedimento);
+        setAlertDialogOpen(true);
+        return;
+      }
       // Validar se card tem todos os dados obrigatórios
       const validation = validateCardRequiredData(card, newStageId);
       if (!validation.valid) {
@@ -2559,6 +2597,13 @@ export default function ProjectDetails() {
     
     // Se está mudando para "finalizado", abrir modal de confirmação
     if (cardFormData.status === 'finalizado' && editingCard && editingCard.status !== 'finalizado') {
+      const impedimento = impedimentoParaConcluir(editingCard);
+      if (impedimento) {
+        setCardFormError(impedimento);
+        cardSubmitInFlightRef.current = false;
+        setCardFormLoading(false);
+        return;
+      }
       setConclusaoCardId(editingCard.id.toString());
       setConclusaoCardName(editingCard.nome);
       setConclusaoNewStatus('finalizado');
@@ -2593,9 +2638,13 @@ export default function ProjectDetails() {
     if (requiresRequiredData(cardFormData.status)) {
       const validation = validateCardRequiredData(cardFormData as any);
       if (!validation.valid) {
-        const missingList = validation.missing.map((item, index) => `${index + 1}. ${capitalizeFirst(item)}`).join('\n');
+        const missingList = explicarPendencias(validation.missing, cardFormData, {
+          prioridade: { atuais: CARD_PRIORITIES_ATUAIS, antigas: CARD_PRIORITIES_ANTIGAS },
+          area: { atuais: CARD_AREAS_ATUAIS, antigas: CARD_AREAS_ANTIGAS },
+          tipo: { atuais: CARD_TYPES_ATUAIS, antigas: CARD_TYPES_ANTIGOS },
+        });
         const stageLabel = getStageLabel(cardFormData.status);
-        setCardFormError(`Para o status "${stageLabel}", é necessário preencher:\n\n${missingList}.`);
+        setCardFormError(`Para o status "${stageLabel}", corrija:\n\n${missingList}`);
         cardSubmitInFlightRef.current = false;
         setCardFormLoading(false);
         return;
@@ -2991,7 +3040,7 @@ export default function ProjectDetails() {
     setDeleteProjectLoading(true);
     try {
       await projectService.delete(project.id);
-      navigate(ROUTES.projetos);
+      navigate(ROUTES.sprint);
     } catch (error) {
       console.error('Erro ao excluir projeto:', error);
       setAlertMessage('Erro ao excluir projeto. Tente novamente.');
@@ -3060,7 +3109,7 @@ export default function ProjectDetails() {
             onClick={async () => {
               try {
                 await projectService.bulkUnarchive([project.id]);
-                navigate(ROUTES.projetos);
+                navigate(ROUTES.sprint);
               } catch (err: any) {
                 console.error('Erro ao desarquivar:', err);
               }
@@ -3077,11 +3126,21 @@ export default function ProjectDetails() {
         <Button
           variant="ghost"
           size="icon"
-          onClick={() => navigate(-1)}
+          onClick={() => (retornoDaLista
+            ? navigate(retornoDaLista.voltarPara, { state: estadoAoVoltar(retornoDaLista) })
+            : navigate(-1))}
           className="h-[40px] w-[40px]"
+          title={retornoDaLista ? `Voltar para ${retornoDaLista.voltarRotulo}` : 'Voltar'}
+          aria-label={retornoDaLista ? `Voltar para ${retornoDaLista.voltarRotulo}` : 'Voltar'}
         >
           <ArrowLeft className="h-[20px] w-[20px]" />
         </Button>
+        {retornoDaLista && (
+          <Button variant="ghost" size="sm" className="-ml-2 text-[var(--color-muted-foreground)]"
+            onClick={() => navigate(retornoDaLista.voltarPara, { state: estadoAoVoltar(retornoDaLista) })}>
+            Voltar para {retornoDaLista.voltarRotulo}
+          </Button>
+        )}
         <div className="flex items-center gap-[16px] flex-1">
           <div className="flex h-[48px] w-[48px] items-center justify-center rounded-[8px] bg-[var(--color-primary)]/10">
             {isSupportProject ? (
@@ -3108,6 +3167,13 @@ export default function ProjectDetails() {
                       imprimir o período dela mostraria uma data absurda e daria
                       a entender que isto é uma sprint — que é justamente o que
                       não é. */}
+                  {!project?.is_system && (
+                    <span className="text-xs text-[var(--color-muted-foreground)]">
+                      Dono: <strong>{project?.dono_name ?? 'Sem dono'}</strong>
+                      {' · '}
+                      Segundo dono: <strong>{project?.segundo_dono_name ?? 'Sem dono'}</strong>
+                    </span>
+                  )}
                   {sprint && !isMonitoramentoProject && (
                     <span className="text-xs text-[var(--color-muted-foreground)]">
                       {sprint.nome} ({formatDate(sprint.data_inicio)} → {formatDate(sprintFimDiaParaCalendario(sprint))})
@@ -3182,6 +3248,24 @@ export default function ProjectDetails() {
                         </p>
                       </>
                     )}
+                    <p className="mb-1 px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">
+                      Cards do projeto
+                    </p>
+                    <DropdownMenuItem className="gap-2 rounded-md py-2.5" onClick={() => exportarCards('xlsx')}>
+                      <span className="flex-1 text-left">Exportar em Excel (.xlsx)</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem className="gap-2 rounded-md py-2.5" onClick={() => exportarCards('csv')}>
+                      <span className="flex-1 text-left">Exportar em CSV</span>
+                    </DropdownMenuItem>
+                    {!isSupportProject && !isMonitoramentoProject && (
+                      <DropdownMenuItem
+                        className="gap-2 rounded-md py-2.5"
+                        onClick={() => setLogDoProjetoAberto(true)}
+                      >
+                        <span className="flex-1 text-left">Log do projeto</span>
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSeparator className="my-2" />
                     <label className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-2.5 text-sm text-[var(--color-foreground)] transition-colors hover:bg-[var(--color-accent)]">
                       <input
                         type="checkbox"
@@ -3277,6 +3361,31 @@ export default function ProjectDetails() {
           </div>
         )}
 
+        {/* Sprint do card: o projeto mostra todas desde o início (RF9). */}
+        <div className="flex-1 lg:flex-initial lg:w-[200px]">
+          <span className="text-xs text-[var(--color-muted-foreground)] mb-[4px] block">
+            Sprint
+          </span>
+          <FilterSelect
+            options={sprintsDosCards(cards).map((s) => ({ value: s.id, label: s.nome }))}
+            value={cardSprintFilter}
+            onChange={setCardSprintFilter}
+            placeholder="Todas as sprints"
+          />
+        </div>
+
+        <div className="flex-1 lg:flex-initial lg:w-[200px]">
+          <span className="text-xs text-[var(--color-muted-foreground)] mb-[4px] block">
+            Status
+          </span>
+          <FilterSelect
+            options={stages.map((st) => ({ value: st.id, label: st.label }))}
+            value={cardStatusFilter}
+            onChange={setCardStatusFilter}
+            placeholder="Todos os status"
+          />
+        </div>
+
         {/* Filtro de tipo de projeto (tipo do card) */}
         <div className="flex-1 lg:flex-initial lg:w-[220px]">
           <span className="text-xs text-[var(--color-muted-foreground)] mb-[4px] block">
@@ -3309,6 +3418,12 @@ export default function ProjectDetails() {
           />
         </div>
       </div>
+
+      <LogDoProjetoDialog
+        projetoId={project?.id ?? null}
+        aberto={logDoProjetoAberto}
+        onFechar={() => setLogDoProjetoAberto(false)}
+      />
 
       {/* Kanban Board */}
       <div className="flex-1 min-h-0 flex flex-col">
@@ -3802,6 +3917,17 @@ export default function ProjectDetails() {
               podeEditarPrazo={hasPermission(user, 'edit_prazo_solicitante')}
               prazoJaGravado={!!editingCard}
               piscarFaltantes={!!editingCard}
+              travadas={datasTravadas(editingCard)}
+              acaoDaData={(campo) => (
+                <SolicitarMudancaDeData
+                  card={editingCard}
+                  campo={campo}
+                  onSolicitar={(c) => {
+                    setDueDateRequestCampo(c);
+                    setDueDateRequestOpen(true);
+                  }}
+                />
+              )}
               erros={{
                 solicitante_id: errosCamposNovos.solicitante_id,
                 contato_id: errosCamposNovos.contato_id,
@@ -3877,37 +4003,22 @@ export default function ProjectDetails() {
                       const newDataFim = e.target.value;
                       setCardFormData({ ...cardFormData, data_fim: newDataFim });
                     }}
-                    disabled={Boolean(
-                      editingCard &&
-                      editingCard.status === 'em_desenvolvimento' &&
-                      !hasPermission(user, 'approve_due_date_requests')
-                    )}
+                    disabled={datasTravadas(editingCard).includes('data_fim')}
                   />
                 </div>
                 <SituacaoDoPrazo card={editingCard} />
-                {editingCard?.responsavel &&
-                  String(editingCard.responsavel) === String(user?.id) &&
-                  editingCard?.data_fim &&
-                  !['finalizado', 'inviabilizado'].includes(editingCard.status) && (
-                  <div className="flex items-center justify-end">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="h-[40px] px-[16px] text-sm"
-                      onClick={() => setDueDateRequestOpen(true)}
-                    >
-                      Solicitar mudança de data
-                    </Button>
-                  </div>
-                )}
+                <SolicitarMudancaDeData
+                  card={editingCard}
+                  campo="data_fim"
+                  onSolicitar={(c) => {
+                    setDueDateRequestCampo(c);
+                    setDueDateRequestOpen(true);
+                  }}
+                />
                 {cardFormData.status === 'em_desenvolvimento' && (
                   <p className="text-xs text-[var(--color-muted-foreground)]">
                     * Obrigatório para cards em desenvolvimento (sugerida baseada na estimativa de complexidade)
-                    {editingCard && editingCard.status === 'em_desenvolvimento' && !hasPermission(user, 'approve_due_date_requests') && (
-                      <span className="block mt-1 text-[var(--color-destructive)]">
-                        Você não tem permissão para alterar o prazo de entrega de cards em desenvolvimento; use "Solicitar mudança de data".
-                      </span>
-                    )}
+                    
                   </p>
                 )}
               </div>
@@ -3943,8 +4054,12 @@ export default function ProjectDetails() {
               open={dueDateRequestOpen}
               onOpenChange={setDueDateRequestOpen}
               preselectedCardId={editingCard?.id || null}
+              preselectedCampo={dueDateRequestCampo}
               onCreated={() => {
                 void loadData();
+                // O pedido de quem aprova já muda a data: o formulário aberto ficaria
+                // com o valor antigo, e salvá-lo bateria na trava. Reabre-se pelo card.
+                closeCardDialog();
               }}
             />
 

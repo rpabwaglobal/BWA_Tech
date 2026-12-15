@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from apps.accounts.models import SetorCatalogo
 from .models import (
     CARD_STATUS_FECHADOS,
+    CardDataCampo,
     ProjetoSprint,
     Sprint,
     Project,
@@ -24,6 +25,7 @@ from .models import (
     Event,
     CardLog,
     CardMudanca,
+    ProjetoLog,
     Notification,
     UserNotificationPreference,
     WeeklyPriority,
@@ -50,10 +52,31 @@ from apps.accounts.scoping import (cards_editaveis, projetos_editaveis,
                                    scope_cards, scope_projects, scope_sprints,
                                    scope_users, sprints_editaveis)
 from .campos_novos import exige_campos_novos
+from .mudanca_de_data import campos_travados_alterados, como_instante, passa_do_prazo_do_solicitante
 from .historico_sprint import arquivados_em_sprint_encerrada, situacoes_de_quem_seguiu
 from .prazo import entregue_atrasado
 from .dev_time_format import format_minutos_uteis, format_segundos_corridos
 from .services import sprint_conflitante_na_janela
+
+
+class DatasPendentesMixin(serializers.Serializer):
+    """`datas_pendentes`: quais datas do card têm mudança esperando aprovação.
+
+    É o selo "Mudança pendente" (PRD RF2). Uma consulta por serializer, e não
+    por card: o quadro da sprint serializa mais de mil cards, e pedidos
+    pendentes são poucos. O serializer vive uma requisição, então o cache não
+    envelhece.
+    """
+    datas_pendentes = serializers.SerializerMethodField()
+
+    def get_datas_pendentes(self, obj):
+        if not hasattr(self, '_pendentes_por_card'):
+            por_card = {}
+            for card_id, campo in CardDueDateChangeRequest.objects.filter(
+                    status='pending').values_list('card_id', 'campo'):
+                por_card.setdefault(card_id, []).append(campo)
+            self._pendentes_por_card = por_card
+        return self._pendentes_por_card.get(obj.pk, [])
 
 
 class DevTimeFormattedMixin(serializers.Serializer):
@@ -712,7 +735,7 @@ class CardPinSerializer(serializers.ModelSerializer):
         return pin
 
 
-class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
+class CardSerializer(DatasPendentesMixin, DevTimeFormattedMixin, serializers.ModelSerializer):
     projeto_detail = ProjectSerializer(source='projeto', read_only=True)
     # `setor` é espelho do projeto e `setores_compartilhados` só muda pelo
     # endpoint `cards/<id>/compartilhar/` (que exige manage_setor_sharing) —
@@ -907,9 +930,11 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
 
     def validate(self, attrs):
         na_sprint = attrs.pop('na_sprint', None)
-        if na_sprint and self.instance is None:
+        projeto_novo = attrs.get('projeto')
+        if na_sprint and (self.instance is None or (
+                projeto_novo and projeto_novo.pk != self.instance.projeto_id)):
             if na_sprint.finalizada or not ProjetoSprint.objects.filter(
-                    projeto=attrs.get('projeto'), sprint=na_sprint).exists():
+                    projeto=projeto_novo, sprint=na_sprint).exists():
                 raise serializers.ValidationError(
                     {'na_sprint': 'O projeto não está nesta sprint, ou ela já foi encerrada.'})
             attrs['sprint'] = na_sprint
@@ -918,11 +943,50 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
         status = attrs.get('status')
         if status is None and self.instance is not None:
             status = self.instance.status
+        self._validar_datas_travadas(attrs, status)
+        self._validar_conclusao_com_data_pendente(status)
         if status == CardStatus.A_DESENVOLVER:
             attrs['data_inicio'] = None
         self._validar_campos_novos(attrs, status)
         self._validar_motivo_inviabilizacao(attrs, status)
         return attrs
+
+    # ── RF2: datas travadas ──
+
+    def _validar_conclusao_com_data_pendente(self, status):
+        """Não conclui o card enquanto há pedido de mudança de data esperando decisão (RF2).
+
+        Concluir com o pedido no ar deixaria o supervisor decidindo sobre o prazo de um
+        card já entregue, o que muda atraso e métricas depois do fato. A ordem certa é
+        decidir o pedido e só então concluir.
+        """
+        instance = self.instance
+        if instance is None or status != CardStatus.FINALIZADO or instance.status == CardStatus.FINALIZADO:
+            return
+        if CardDueDateChangeRequest.objects.filter(card=instance, status='pending').exists():
+            raise serializers.ValidationError({'status': [
+                'Este card tem um pedido de mudança de data aguardando decisão. '
+                'Peça ao supervisor para aceitar ou recusar antes de concluir.']})
+
+    def _validar_datas_travadas(self, attrs, status):
+        """Data já salva não muda por aqui: pede-se a mudança (PRD RF2).
+
+        Projeto de sistema fica de fora (Suporte, Sugestões...): não tem prazo
+        combinado com ninguém, e o fluxo dele reescreve as datas.
+        """
+        instance = self.instance
+        if instance is None:
+            return
+        # A isenção é do projeto ONDE O CARD ESTÁ, não do destino: senão bastava mandar o
+        # card para o Suporte no mesmo PATCH que muda a data para driblar a trava.
+        if getattr(instance.projeto, 'is_system', False):
+            return
+        travadas = campos_travados_alterados(instance, attrs, status)
+        if travadas:
+            rotulos = ', '.join(CardDataCampo(c).label for c in travadas)
+            raise serializers.ValidationError({
+                travadas[0]: [
+                    f'Data travada ({rotulos}). Use "Solicitar mudança de data" no card.']})
 
     # ── Motivo de Inviabilizado ──
 
@@ -1427,7 +1491,7 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
                  'minutos_uteis_desenvolvimento', 'horas_uteis_desenvolvimento',
                  'complexidade_selected_items', 'complexidade_selected_development', 'complexidade_custom_items',
                  'card_comment', 'links', 'events_count', 'score_final', 'seguiu_para', 'projeto_atual',
-                 'gerar_formulario_feedback', 'motivo_inviabilizacao',
+                 'gerar_formulario_feedback', 'motivo_inviabilizacao', 'datas_pendentes',
                  'setor', 'setores_compartilhados', 'created_at', 'updated_at']
         read_only_fields = [
             'created_at', 'updated_at', 'criado_por', 'finalizado_em',
@@ -1437,7 +1501,7 @@ class CardSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
         ]
 
 
-class CardKanbanSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
+class CardKanbanSerializer(DatasPendentesMixin, DevTimeFormattedMixin, serializers.ModelSerializer):
     """
     Serializer otimizado pra renderizar cards no KANBAN da SprintDetails.
 
@@ -1519,7 +1583,7 @@ class CardKanbanSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
             # Só LEITURA aqui: o kanban da SprintDetails precisa saber se o
             # checkbox está marcado para exibi-lo no diálogo; a escrita continua
             # sendo a do `CardSerializer`.
-            'gerar_formulario_feedback',
+            'gerar_formulario_feedback', 'datas_pendentes',
             'created_at', 'updated_at',
         ]
         read_only_fields = fields
@@ -1562,6 +1626,11 @@ class CardMetricsSerializer(DevTimeFormattedMixin, serializers.ModelSerializer):
             'status',
             'area',
             'tipo',
+            # Os filtros do topo das Métricas valem para a página inteira: os gráficos antigos
+            # filtram aqui no navegador, e para isso precisam destes três campos.
+            'prioridade',
+            'solicitante_nome',
+            'contato_nome',
             'responsavel',
             'projeto',
             'projeto_nome',
@@ -1798,6 +1867,18 @@ class CardDueDateChangeRequestSerializer(serializers.ModelSerializer):
     requested_by_name = serializers.SerializerMethodField()
     reviewed_by_name = serializers.SerializerMethodField()
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    campo_display = serializers.CharField(source='get_campo_display', read_only=True)
+    # A data que o card tem hoje e se a nova passa do Prazo para o Solicitante:
+    # o que quem aprova precisa ver ao lado do pedido (PRD RF2).
+    valor_atual = serializers.SerializerMethodField()
+    prazo_solicitante = serializers.DateField(source='card.prazo_solicitante', read_only=True)
+    passa_do_prazo_solicitante = serializers.SerializerMethodField()
+
+    def get_valor_atual(self, obj):
+        return como_instante(getattr(obj.card, obj.campo))
+
+    def get_passa_do_prazo_solicitante(self, obj):
+        return passa_do_prazo_do_solicitante(obj.card, obj.campo, obj.requested_date)
 
     def get_requested_by_name(self, obj):
         return format_user_name(obj.requested_by)
@@ -1826,14 +1907,17 @@ class CardDueDateChangeRequestSerializer(serializers.ModelSerializer):
             'id',
             'card', 'card_detail',
             'requested_by', 'requested_by_name',
+            'campo', 'campo_display', 'valor_atual',
             'requested_date',
             'reason',
+            'prazo_solicitante', 'passa_do_prazo_solicitante',
             'status', 'status_display',
-            'reviewed_by', 'reviewed_by_name', 'reviewed_at',
+            'reviewed_by', 'reviewed_by_name', 'reviewed_at', 'review_reason',
             'created_at', 'updated_at',
         ]
         # requested_by deve ser preenchido pelo backend (perform_create).
-        read_only_fields = ['requested_by', 'status', 'reviewed_by', 'reviewed_at', 'created_at', 'updated_at']
+        read_only_fields = ['requested_by', 'status', 'reviewed_by', 'reviewed_at',
+                            'review_reason', 'created_at', 'updated_at']
 
 
 class CardReopenRequestSerializer(serializers.ModelSerializer):
@@ -2303,6 +2387,43 @@ class CardAnexoSerializer(serializers.ModelSerializer):
         if value.size > CARD_ANEXO_MAX_FILE_SIZE:
             raise serializers.ValidationError('Arquivo muito grande (máx 25 MB).')
         return value
+
+
+class ProjetoLogSerializer(serializers.ModelSerializer):
+    """Uma linha do log do projeto (PRD RF9). Somente leitura."""
+    acao_display = serializers.CharField(source='get_acao_display', read_only=True)
+
+    class Meta:
+        model = ProjetoLog
+        fields = ['id', 'criado_em', 'projeto_pk', 'projeto_nome', 'usuario_pk', 'usuario_nome',
+                  'acao', 'acao_display', 'detalhe', 'valor_anterior', 'valor_novo']
+        read_only_fields = fields
+
+
+class CardTabelaSerializer(serializers.ModelSerializer):
+    """Uma linha da Tela de cards (PRD RF7): todos os campos, sem o detalhe do projeto."""
+    projeto_nome = serializers.CharField(source='projeto.nome', read_only=True)
+    sprint_nome = serializers.CharField(source='sprint.nome', read_only=True, default='')
+    responsavel_name = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    area_display = serializers.CharField(source='get_area_display', read_only=True)
+    tipo_display = serializers.CharField(source='get_tipo_display', read_only=True)
+    prioridade_display = serializers.CharField(source='get_prioridade_display', read_only=True)
+
+    def get_responsavel_name(self, obj):
+        return format_user_name(obj.responsavel) if obj.responsavel_id else ''
+
+    class Meta:
+        model = Card
+        fields = [
+            'id', 'nome', 'projeto', 'projeto_nome', 'sprint', 'sprint_nome',
+            'status', 'status_display', 'area', 'area_display', 'tipo', 'tipo_display',
+            'prioridade', 'prioridade_display', 'solicitante_id', 'solicitante_nome',
+            'contato_id', 'contato_nome', 'contato_setor', 'responsavel', 'responsavel_name',
+            'created_at', 'data_inicio', 'data_fim', 'finalizado_em',
+            'data_inicio_prevista', 'data_fim_prevista', 'prazo_solicitante',
+        ]
+        read_only_fields = fields
 
 
 class CardMudancaSerializer(serializers.ModelSerializer):

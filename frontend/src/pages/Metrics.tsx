@@ -7,6 +7,9 @@ import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import { FilterSelect } from '@/components/ui/filter-select';
 import { Button } from '@/components/ui/button';
 import { MetricasSuporte } from '@/components/MetricasSuporte';
+import { IndicadoresDoPrd } from '@/components/IndicadoresDoPrd';
+import { FiltrosDasMetricas } from '@/components/FiltrosDasMetricas';
+import { filtrarCardsDasMetricas, type FiltrosDeIndicadores } from '@/lib/indicadores';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -296,7 +299,10 @@ function MetricsDeliveredCardRow({
 export default function Metrics() {
   const { user: authUser } = useAuth();
 
-  const [cards, setCards] = useState<CardType[]>([]);
+  // Tudo o que veio do servidor. `cards` (logo abaixo) é o recorte dos filtros do topo: a
+  // página inteira lê dele, então um filtro vale para todo gráfico, sem cada um refazer o seu.
+  const [todosOsCards, setCards] = useState<CardType[]>([]);
+  const [filtrosGlobais, setFiltrosGlobais] = useState<FiltrosDeIndicadores>({});
   const [sprints, setSprints] = useState<Sprint[]>([]);
   /** Lista COMPLETA de pessoas — inclusive quem não participa mais do
    * trabalho. É de propósito: métrica é dado histórico. Quem entregou cards e
@@ -307,16 +313,23 @@ export default function Metrics() {
   const [users, setUsers] = useState<User[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
+  const cards = useMemo(
+    () => filtrarCardsDasMetricas(todosOsCards, filtrosGlobais, (c) => resolveCardSprintId(c, projects)),
+    [todosOsCards, filtrosGlobais, projects],
+  );
+  const mudarFiltro = (chave: keyof FiltrosDeIndicadores, valor: string) =>
+    setFiltrosGlobais((f) => ({ ...f, [chave]: valor }));
+  // A sprint e o tipo dos gráficos antigos agora são os do topo.
+  const cardsSprintFilter = filtrosGlobais.sprint ?? '';
+  const cardsTypeFilter = filtrosGlobais.tipo ?? '';
   // Tab interna da página de Métricas. Abre em "Suporte" quando ?tab=suporte
   // (usado pelo botão "Métricas do suporte" na página de Suporte).
   const [activeMetricsTab, setActiveMetricsTab] = useState<'projetos_cards' | 'suporte'>(
     () => (new URLSearchParams(window.location.search).get('tab') === 'suporte' ? 'suporte' : 'projetos_cards'),
   );
 
-  const [cardsSprintFilter, setCardsSprintFilter] = useState<string>('');
-  const [cardsTypeFilter, setCardsTypeFilter] = useState<string>('');
   const [leaderboardScope, setLeaderboardScope] = useState<'sprint' | 'year' | 'month' | 'interval' | 'users'>('year');
-  const [leaderboardSprint, setLeaderboardSprint] = useState<string>('');
+  const [leaderboardSprintLocal, setLeaderboardSprint] = useState<string>('');
   const [leaderboardYear, setLeaderboardYear] = useState<number>(new Date().getFullYear());
   const [leaderboardMonth, setLeaderboardMonth] = useState<number>(new Date().getMonth() + 1);
   const [leaderboardMonthYear, setLeaderboardMonthYear] = useState<number>(new Date().getFullYear());
@@ -377,7 +390,10 @@ export default function Metrics() {
   const [onTimeViewCardForm, setOnTimeViewCardForm] = useState(() => ({ ...EMPTY_METRICS_CARD_FORM }));
 
   const [onTimeScope, setOnTimeScope] = useState<'sprint' | 'year' | 'month' | 'interval' | 'users'>('year');
-  const [onTimeSprint, setOnTimeSprint] = useState<string>('');
+  const [onTimeSprintLocal, setOnTimeSprint] = useState<string>('');
+  // Com sprint nos filtros do topo, o escopo "por sprint" do ranking e da consistência é ela.
+  const leaderboardSprint = filtrosGlobais.sprint || leaderboardSprintLocal;
+  const onTimeSprint = filtrosGlobais.sprint || onTimeSprintLocal;
   const [onTimeYear, setOnTimeYear] = useState<number>(new Date().getFullYear());
   const [onTimeMonth, setOnTimeMonth] = useState<number>(new Date().getMonth() + 1);
   const [onTimeMonthYear, setOnTimeMonthYear] = useState<number>(new Date().getFullYear());
@@ -1310,6 +1326,8 @@ export default function Metrics() {
     const projectGroups = new Map<string, ProjectGroup>();
     for (const project of projects) {
       if (project.is_system || isSpecialProjectName(project.nome)) continue;
+      // Sprint nos filtros do topo: só os projetos que passaram por ela.
+      if (filtrosGlobais.sprint && !sprintsDoProjeto(project).includes(filtrosGlobais.sprint)) continue;
       const created = toTime(project.created_at);
       const updated = toTime(project.updated_at) ?? created;
       if (created == null) continue;
@@ -1405,6 +1423,7 @@ export default function Metrics() {
     for (const project of projects) {
       // Excluir sistêmicos do cálculo de recorrência.
       if (project.is_system || isSpecialProjectName(project.nome)) continue;
+      if (filtrosGlobais.sprint && !sprintsDoProjeto(project).includes(filtrosGlobais.sprint)) continue;
       const noPeriodo = sprintsDoProjeto(project).filter((id) => sprintIdsInPeriod.has(id));
       if (noPeriodo.length === 0) continue;
       const key = (project.nome || '').trim().toLowerCase() || project.id;
@@ -1446,6 +1465,7 @@ export default function Metrics() {
     projectMetricsYear,
     projectMetricsStartDate,
     projectMetricsEndDate,
+    filtrosGlobais.sprint,
   ]);
 
   /** Cycle time médio = média de (finalizado_em - data_inicio) em dias.
@@ -1640,6 +1660,9 @@ export default function Metrics() {
         <MetricasSuporte />
       ) : (
       <>
+      <FiltrosDasMetricas filtros={filtrosGlobais} onMudar={mudarFiltro} onLimpar={() => setFiltrosGlobais({})}
+        sprints={sprints} usuarios={users} total={cards.length} />
+      <IndicadoresDoPrd filtros={filtrosGlobais} />
       {/* Cards de totais */}
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
@@ -1718,32 +1741,8 @@ export default function Metrics() {
             Cards finalizados por usuário
           </CardTitle>
           <CardDescription>
-            Filtre por sprint e/ou tipo de card
+            Segue os filtros do topo da página (sprint, tipo e os demais)
           </CardDescription>
-          <div className="flex flex-wrap items-center gap-4 pt-2">
-            <div className="flex items-center gap-2 min-w-[220px]">
-              <label className="text-sm text-[var(--color-foreground)] shrink-0">Sprint</label>
-              <FilterSelect
-                className="min-w-[180px]"
-                placeholder="Todas"
-                searchPlaceholder="Buscar sprint..."
-                options={sprints.map((s) => ({ value: String(s.id), label: s.nome }))}
-                value={cardsSprintFilter}
-                onChange={setCardsSprintFilter}
-              />
-            </div>
-            <div className="flex items-center gap-2 min-w-[220px]">
-              <label className="text-sm text-[var(--color-foreground)] shrink-0">Tipo</label>
-              <FilterSelect
-                className="min-w-[180px]"
-                placeholder="Todos"
-                searchPlaceholder="Buscar tipo..."
-                options={CARD_TYPES.map((t) => ({ value: t.value, label: t.label }))}
-                value={cardsTypeFilter}
-                onChange={setCardsTypeFilter}
-              />
-            </div>
-          </div>
         </CardHeader>
         <CardContent>
           <div
@@ -1860,6 +1859,7 @@ export default function Metrics() {
                 options={sprints.map((s) => ({ value: String(s.id), label: s.nome }))}
                 value={leaderboardSprint}
                 onChange={setLeaderboardSprint}
+                disabled={!!filtrosGlobais.sprint}
               />
             )}
             {leaderboardScope === 'year' && (
@@ -2346,6 +2346,7 @@ export default function Metrics() {
                   options={sprints.map((s) => ({ value: String(s.id), label: s.nome }))}
                   value={onTimeSprint}
                   onChange={setOnTimeSprint}
+                  disabled={!!filtrosGlobais.sprint}
                 />
               )}
               {onTimeScope === 'year' && (

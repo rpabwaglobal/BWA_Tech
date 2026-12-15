@@ -3,6 +3,8 @@ import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import { useSidebar } from '@/context/SidebarContext';
 import { NotificationsButton } from '@/components/NotificationsButton';
+import { AprovacoesDialog } from '@/components/AprovacoesDialog';
+import { DemandasDialog } from '@/components/DemandasDialog';
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/context/ThemeContext';
 import { ROUTES } from '@/routes';
@@ -14,7 +16,8 @@ const RAIOS_DO_SOL = [0, 45, 90, 135, 180, 225, 270, 315];
 const pageTitlesExact: Record<string, string> = {
   [ROUTES.painel]: 'Dashboard',
   [ROUTES.sprintGerenciar]: 'Gerenciar Sprints',
-  [ROUTES.projetos]: 'Projetos',
+  [ROUTES.cards]: 'Cards',
+  [ROUTES.capacidade]: 'Capacidade',
   [ROUTES.pessoas]: 'Pessoas',
   [ROUTES.prioridades]: 'Prioridades',
   [ROUTES.meusAfazeres]: 'Meus Afazeres',
@@ -63,6 +66,8 @@ export default function Layout() {
   return (
     <div className="flex min-h-screen bg-app-mesh">
       <Sidebar />
+      <AprovacoesDialog />
+      <DemandasDialog />
 
       {/* Main content area - margem esquerda ajusta com o sidebar */}
       <div

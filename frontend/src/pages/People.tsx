@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { hasPermission } from '@/lib/permissions';
+import { ROUTES } from '@/routes';
+import { retornoPara } from '@/lib/voltar';
 import { executaOTrabalho, participaDoTrabalho, userService, type User } from '@/services/userService';
 import { projectService, type ProjetoComDonos } from '@/services/projectService';
 import { EditarDonosDaPessoaDialog } from '@/components/EditarDonosDaPessoaDialog';
@@ -254,7 +256,7 @@ export default function People() {
             />
           )}
           {canManage && (
-            <Button variant="outline" className="gap-2" onClick={() => navigate('/configuracoes?tab=usuarios')}>
+            <Button variant="outline" className="gap-2" onClick={() => navigate('/configuracoes?tab=usuarios', { state: retornoPara(ROUTES.pessoas, 'Pessoas') })}>
               <Settings className="h-4 w-4" /> Gerenciar usuários
             </Button>
           )}

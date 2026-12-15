@@ -1,3 +1,4 @@
+import { abrirAprovacoes } from '@/lib/aprovacoes';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X, Clock, Check, Trash2, Filter, Settings, Loader2 } from 'lucide-react';
@@ -72,12 +73,17 @@ export function NotificationsPanel({ onClose }: NotificationsPanelProps) {
 
   // Navegar para o item relacionado
   const handleNotificationClick = (notification: typeof notifications[0]) => {
-    if (notification.lida) {
+    // Só marca as que ainda não foram lidas (a condição estava invertida: ao clicar numa
+    // notificação nova, nada era marcado, e a bolinha de não lida ficava para sempre).
+    if (!notification.lida) {
       markAsRead(notification.id);
     }
 
     // Navegar baseado no tipo e referências
-    if (notification.card_id && notification.project_id) {
+    // Pedido esperando decisão: abre o painel Aprovações na aba dele.
+    if (notification.metadata?.abrir === 'aprovacoes') {
+      abrirAprovacoes(notification.metadata.aba);
+    } else if (notification.card_id && notification.project_id) {
       navigate(ROUTES.projetoCard(String(notification.project_id), String(notification.card_id)));
     } else if (notification.sprint_id) {
       navigate(ROUTES.sprintPorId(String(notification.sprint_id)));

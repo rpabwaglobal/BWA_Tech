@@ -43,3 +43,35 @@ export function dadosBasicosFaltando(
   if (!colunaExige) return [];
   return (['responsavel', 'data_inicio', 'data_fim'] as const).filter((campo) => !card[campo]);
 }
+
+type Opcao = { value: string; label: string };
+type ListaDoCampo = { atuais: Opcao[]; antigas: Opcao[] };
+
+/**
+ * A mensagem de "o que falta" para salvar o card numa etapa de trabalho. Dizer só
+ * "Prioridade" confunde quando o campo ATÉ está preenchido, mas com um valor de
+ * antes da mudança (ex.: "Alta"): a pessoa olha, vê o valor, e não entende o que
+ * está errado. Aqui os dois casos são ditos com todas as letras, e o valor antigo
+ * vem com o caminho para sair dele.
+ */
+export function explicarPendencias(
+  faltando: string[],
+  card: { prioridade?: string; area?: string; tipo?: string },
+  listas: { prioridade: ListaDoCampo; area: ListaDoCampo; tipo: ListaDoCampo },
+): string {
+  const campos = { prioridade: 'prioridade', 'área': 'area', tipo: 'tipo' } as const;
+  return faltando
+    .map((item, i) => {
+      const nome = item.charAt(0).toUpperCase() + item.slice(1);
+      const chave = campos[item as keyof typeof campos];
+      const valor = chave ? card[chave] : undefined;
+      if (chave && valor) {
+        const lista = listas[chave];
+        const rotulo = [...lista.atuais, ...lista.antigas].find((o) => o.value === valor)?.label ?? valor;
+        return `${i + 1}. ${nome}: o valor "${rotulo}" é antigo e não vale mais para este status. `
+          + `Escolha uma das opções atuais: ${lista.atuais.map((o) => o.label).join(', ')}.`;
+      }
+      return `${i + 1}. ${nome}: não preenchido.`;
+    })
+    .join('\n');
+}

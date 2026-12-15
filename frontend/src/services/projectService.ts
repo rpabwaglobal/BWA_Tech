@@ -1,5 +1,17 @@
 import api, { fetchAllPaginated } from './api';
 
+/** Uma linha do log do projeto: criação, edição, (des)arquivamento, card criado, troca de Dono. */
+export type LinhaDoLogDoProjeto = {
+  id: number;
+  criado_em: string;
+  usuario_nome: string;
+  acao: string;
+  acao_display: string;
+  detalhe: string;
+  valor_anterior: string;
+  valor_novo: string;
+};
+
 /** Um projeto na tela de Pessoas: um item por NOME (não por sprint). */
 export type ProjetoComDonos = {
   /** Linha da sprint mais recente; é com ela que se chama `definirDonos`. */
@@ -12,6 +24,11 @@ export type ProjetoComDonos = {
 };
 
 export type Project = {
+  /** Dono e Segundo dono (RF13); null = "Sem dono". */
+  dono?: number | null;
+  dono_name?: string | null;
+  segundo_dono?: number | null;
+  segundo_dono_name?: string | null;
   /** PK do projeto. Tipado como string para uso em URLs/keys — o backend
    * armazena como inteiro (AutoField); o JS coerce via stringificação. */
   id: string;
@@ -163,6 +180,12 @@ export const projectService = {
     donos: { dono?: number | null; segundo_dono?: number | null },
   ): Promise<void> {
     await api.patch(`/projects/${projectId}/definir-donos/`, donos);
+  },
+
+  /** Log do projeto (RF9), do mais recente para o mais antigo. */
+  async getLog(id: string | number): Promise<LinhaDoLogDoProjeto[]> {
+    const response = await api.get(`/projects/${id}/log/`);
+    return response.data;
   },
 
   async getById(id: string): Promise<Project> {

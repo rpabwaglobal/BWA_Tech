@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { lerRetorno } from '@/lib/voltar';
 import { SprintPeriodHelpNote } from '@/components/SprintPeriodHelpNote';
 import { useAuth } from '@/context/AuthContext';
 import { hasPermission } from '@/lib/permissions';
@@ -39,6 +40,7 @@ import {
   ChevronUp,
   CheckCircle2,
   AlertCircle,
+  ArrowLeft,
 } from 'lucide-react';
 import { calcularDiasTotais, calcularDiasUteis } from '@/lib/dateUtils';
 import { projetoNaSprint } from '@/lib/projetoSprint';
@@ -61,6 +63,8 @@ type SortDirection = 'asc' | 'desc';
 export default function Sprints() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  // Veio da Sprint pelo botão Gerenciar Sprints: tem para onde voltar.
+  const retorno = lerRetorno(useLocation().state);
   const [sprints, setSprints] = useState<Sprint[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -527,6 +531,12 @@ export default function Sprints() {
       {/* Cabeçalho */}
       <div className="flex flex-col gap-[16px] sm:flex-row sm:items-center sm:justify-between">
         <div>
+          {retorno && (
+            <Button variant="ghost" size="sm" className="-ml-3 mb-2 gap-1.5 text-[var(--color-muted-foreground)]"
+              onClick={() => navigate(retorno.voltarPara)}>
+              <ArrowLeft className="h-4 w-4" /> Voltar para {retorno.voltarRotulo}
+            </Button>
+          )}
           <h1 className="text-2xl font-bold text-[var(--color-foreground)]">Gerenciar Sprints</h1>
           <p className="text-[var(--color-muted-foreground)] mt-[4px]">
             Todas as sprints, prazos e histórico. Apenas uma sprint pode estar em andamento por vez.

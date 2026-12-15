@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
+import { lerRetorno } from '@/lib/voltar';
 import { useAuth } from '@/context/AuthContext';
 import { abasVisiveisPara, type AbaConfiguracoesKey } from '@/lib/configuracoesAbas';
 import { Button } from '@/components/ui/button';
@@ -18,6 +21,9 @@ type TabKey = AbaConfiguracoesKey;
 
 export default function Settings() {
   const { user } = useAuth();
+  const navigate = useNavigate();
+  // Quem abriu esta tela por um botão de outra (Pessoas → Gerenciar usuários) volta por aqui.
+  const retorno = lerRetorno(useLocation().state);
 
   const visiveis = abasVisiveisPara(user);
 
@@ -49,6 +55,12 @@ export default function Settings() {
   return (
     <div className="space-y-6">
       <div>
+        {retorno && (
+          <Button variant="ghost" size="sm" className="-ml-3 mb-2 gap-1.5 text-[var(--color-muted-foreground)]"
+            onClick={() => navigate(retorno.voltarPara)}>
+            <ArrowLeft className="h-4 w-4" /> Voltar para {retorno.voltarRotulo}
+          </Button>
+        )}
         <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-foreground)]">
           Configurações
         </h1>

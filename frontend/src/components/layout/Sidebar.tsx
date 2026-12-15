@@ -5,7 +5,7 @@ import { useSidebar } from '@/context/SidebarContext';
 import { Button } from '@/components/ui/button';
 import { sprintService } from '@/services/sprintService';
 import { getSprintEmAndamentoPrincipal } from '@/lib/sprintFechamento';
-import { BarChart3, CheckSquare, ChevronLeft, ChevronRight, FileText, FolderKanban, Headset, LayoutDashboard, LogOut, Settings, Sparkles, Target, Trophy, Users, Zap } from 'lucide-react';
+import { BarChart3, CalendarRange, CheckSquare, ChevronLeft, ChevronRight, FileText, Headset, LayoutDashboard, LogOut, Settings, Sparkles, Table2, Target, Trophy, Users, Zap } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { ROUTES, isNavRouteActive } from '@/routes';
@@ -20,7 +20,8 @@ import { podeVerConfiguracoes } from '@/lib/configuracoesAbas';
 const navigation = [
   { path: ROUTES.painel, label: 'Dashboard', icon: LayoutDashboard, requires: 'view_content' },
   { path: ROUTES.sprint, label: 'Sprints', icon: Zap, requires: 'view_content' },
-  { path: ROUTES.projetos, label: 'Projetos', icon: FolderKanban, requires: 'view_content' },
+  { path: ROUTES.cards, label: 'Cards', icon: Table2, requires: 'view_content' },
+  { path: ROUTES.capacidade, label: 'Capacidade', icon: CalendarRange, requires: 'view_content' },
   { path: ROUTES.prioridades, label: 'Prioridades', icon: Target, requires: 'view_content' },
   { path: ROUTES.meusAfazeres, label: 'Meus Afazeres', icon: CheckSquare, requires: 'view_content' },
   { path: ROUTES.pessoas, label: 'Pessoas', icon: Users, requires: 'view_content' },

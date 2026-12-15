@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { hasPermission } from '@/lib/permissions';
 import { useSprintKanbanWebSocket, type KanbanChangedEvent } from '@/hooks/useSprintKanbanWebSocket';
@@ -42,6 +42,8 @@ import {
   CARD_PRIORITIES_ATUAIS, CARD_PRIORITIES_ANTIGAS, opcoesDoCampo, ehOpcaoAtual,
 } from '@/services/cardService';
 import { CamposNovosCard } from '@/components/CamposNovosCard';
+import { SolicitarMudancaDeData } from '@/components/SolicitarMudancaDeData';
+import { datasTravadas, impedimentoParaConcluir } from '@/lib/datasTravadas';
 import { DescricaoDoCard } from '@/components/DescricaoDoCard';
 import { HistoricoSprints } from '@/components/HistoricoSprints';
 import { VerCardModal } from '@/components/VerCardModal';
@@ -49,6 +51,9 @@ import { SituacaoDoPrazo } from '@/components/SituacaoDoPrazo';
 import { CAMPOS_NOVOS_VAZIOS } from '@/lib/camposNovos';
 import { ordenarPorCards } from '@/lib/projetoSprint';
 import { GerenciarProjetosDialog } from '@/components/GerenciarProjetosDialog';
+import { usePendencias } from '@/hooks/usePendencias';
+import { abrirAprovacoes, filasQueAvalia } from '@/lib/aprovacoes';
+import { abrirDemandas } from '@/lib/demandas';
 import { userService } from '@/services/userService';
 import { cardLogService } from '@/services/cardLogService';
 import { cardPinService } from '@/services/cardPinService';
@@ -56,8 +61,12 @@ import { CardLogsModal } from '@/components/CardLogsModal';
 import type { Sprint } from '@/services/sprintService';
 import type { Project } from '@/services/projectService';
 import type { Card as CardType, CardLink } from '@/services/cardService';
+import { opcoesDeStatus } from '@/lib/tabelaDeCards';
+import { diferencaDeEtapas, ETAPAS_PADRAO, ordenarEtapas } from '@/lib/etapasIniciais';
+import { kanbanStageService, type KanbanStage } from '@/services/kanbanStageService';
 import type { User as UserType } from '@/services/userService';
 import { ROUTES } from '@/routes';
+import { lerAbrir, retornoPara } from '@/lib/voltar';
 import {
   Plus,
   Calendar,
@@ -97,6 +106,8 @@ import {
   Trophy,
   ListChecks,
   Share2,
+  ClipboardCheck,
+  Lightbulb,
 } from 'lucide-react';
 import { calcularDiasTotais, calcularDiasUteis, formatDate, formatDateTime } from '@/lib/dateUtils';
 import { ATRASADO_STATUS_BADGE } from '@/lib/dueDateBadgeClasses';
@@ -127,7 +138,7 @@ import {
   kanbanScriptLinkOnPastelClass,
 } from '@/lib/priorityColors';
 import { cn, normalizeExternalUrl } from '@/lib/utils';
-import { dadosBasicosFaltando, NOME_DO_DADO } from '@/lib/camposNovos';
+import { dadosBasicosFaltando, explicarPendencias, NOME_DO_DADO } from '@/lib/camposNovos';
 import {
   readShowPriorityColorsOnKanbanCards,
   SHOW_PRIORITY_COLORS_ON_KANBAN_CARDS_KEY,
@@ -179,9 +190,12 @@ function mesclarEtapas(listas: ProjectStageConfig[][]): ProjectStageConfig[] {
   return out;
 }
 
+/** Os status fixos mais as etapas do quadro (Backlog, Em Descoberta, Demandas Recebidas): sem elas não havia como filtrar o Backlog. */
+const OPCOES_DE_STATUS = opcoesDeStatus(CARD_STATUSES);
+
 /** Chars do maior rótulo do filtro de status + margem para ícone funil, seta e padding */
 const STATUS_FILTER_TRIGGER_CH =
-  Math.max('Todos os status'.length, ...CARD_STATUSES.map((s) => s.label.length)) + 11;
+  Math.max('Todos os status'.length, ...OPCOES_DE_STATUS.map((s) => s.label.length)) + 11;
 
 // Nome exibido para usuários: Primeiro nome + primeiro sobrenome
 const getShortDisplayName = (user: UserType): string => {
@@ -212,7 +226,15 @@ export default function SprintDetails() {
   const [cards, setCards] = useState<CardType[]>([]);
   // Atalhos rápidos (mesmos do Dashboard).
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
-  const [gerenciarProjetosOpen, setGerenciarProjetosOpen] = useState(false);
+  // Quem volta de um projeto aberto por Gerenciar Projetos reencontra o diálogo aberto.
+  const location = useLocation();
+  const [gerenciarProjetosOpen, setGerenciarProjetosOpen] = useState(
+    () => lerAbrir(location.state) === 'gerenciar_projetos',
+  );
+  // O pedido de abrir vale uma vez: sem limpar, recarregar a página reabriria o diálogo.
+  useEffect(() => {
+    if (lerAbrir(location.state)) navigate(location.pathname + location.search, { replace: true, state: null });
+  }, [location, navigate]);
 
   /** Invalida o cache SWR desta sprint + o cache de métricas globais.
    * Chamar SEMPRE que um card é criado/editado/movido/excluído (local ou
@@ -384,12 +406,10 @@ export default function SprintDetails() {
   // filtro de responsável estiver no próprio usuário logado.
   const meusCardsAtivo = !!user?.id && projectDeveloperFilter === String(user.id);
   // "Por status" (RF10): um único kanban com uma coluna por status, com os cards
-  // de todos os projetos juntos. NÃO é salvo: "Meus Cards" sempre abre na visão
-  // por projeto, então a flag volta a falso sempre que o filtro desliga.
+  // de todos os projetos juntos. Vale para a visão geral da sprint e para o "Meus Cards" (que
+  // é só o filtro de responsável ligado no próprio usuário). NÃO é salvo: a tela sempre abre
+  // na visão por projeto.
   const [meusCardsPorStatus, setMeusCardsPorStatus] = useState(false);
-  useEffect(() => {
-    if (!meusCardsAtivo) setMeusCardsPorStatus(false);
-  }, [meusCardsAtivo]);
 
   // Deep-link `?dev=<id>` (Dashboard → "Meus Cards") — pré-filtra por responsável.
   useEffect(() => {
@@ -399,6 +419,11 @@ export default function SprintDetails() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
+
+  // Etapas iniciais do projeto novo (quem gerencia projetos escolhe; sem escolha, valem as padrão).
+  const [etapasGlobais, setEtapasGlobais] = useState<KanbanStage[]>([]);
+  const [etapasEscolhidas, setEtapasEscolhidas] = useState<string[]>([]);
+  const [carregandoEtapas, setCarregandoEtapas] = useState(false);
 
   // Project dialog state
   const [projectDialogOpen, setProjectDialogOpen] = useState(false);
@@ -425,6 +450,7 @@ export default function SprintDetails() {
   const [cardFormLoading, setCardFormLoading] = useState(false);
   const [cardFormError, setCardFormError] = useState('');
   const [dueDateRequestOpen, setDueDateRequestOpen] = useState(false);
+  const [dueDateRequestCampo, setDueDateRequestCampo] = useState<string>('data_fim');
   // Reabertura é o espelho invertido do pedido de data: só existe para card
   // FECHADO, então mora ao lado dele mas nunca aparece junto.
   const [reopenRequestOpen, setReopenRequestOpen] = useState(false);
@@ -537,6 +563,13 @@ export default function SprintDetails() {
   const canCreate = hasPermission(user, 'manage_sprints');
   // Arquivar e desarquivar são as ações em massa do servidor (PRD RF9).
   const podeArquivarProjetos = hasPermission(user, 'bulk_project_actions');
+  // Aprovações (PRD RF9): o botão aparece para quem avalia alguma fila, com o
+  // total pendente nas três.
+  const filasAvaliadas = filasQueAvalia(user);
+  const podeAprovar = Object.values(filasAvaliadas).some(Boolean);
+  const { pendencias } = usePendencias(podeAprovar);
+  const totalPendente =
+    pendencias.demandas.length + pendencias.datas.length + pendencias.reaberturas.length;
   const canFinalizar = hasPermission(user, 'finalize_sprints');
   const canCompartilhar = hasPermission(user, 'manage_setor_sharing');
   const canCreateCard = true;
@@ -800,7 +833,7 @@ export default function SprintDetails() {
   };
 
   // Project handlers
-  const openCreateProjectDialog = () => {
+  const openCreateProjectDialog = async () => {
     if (sprint && isSprintFinished(sprint)) {
       setAlertMessage('Não é possível criar projetos em sprints finalizadas.');
       setAlertDialogOpen(true);
@@ -813,6 +846,25 @@ export default function SprintDetails() {
     });
     setProjectFormError('');
     setProjectDialogOpen(true);
+
+    // Escolha das etapas iniciais: só para quem gerencia projetos. Falhar ao carregar não
+    // impede criar o projeto, que nasce com as etapas padrão.
+    if (hasPermission(user, 'manage_projects')) {
+      setCarregandoEtapas(true);
+      try {
+        const globais = await kanbanStageService.getAll();
+        setEtapasGlobais(globais);
+        setEtapasEscolhidas(ETAPAS_PADRAO.filter((k) => globais.some((s) => s.key === k)));
+      } catch {
+        setEtapasGlobais([]);
+        setEtapasEscolhidas([]);
+      } finally {
+        setCarregandoEtapas(false);
+      }
+    } else {
+      setEtapasGlobais([]);
+      setEtapasEscolhidas([]);
+    }
   };
 
   const openEditProjectDialog = (e: React.MouseEvent, project: Project) => {
@@ -853,10 +905,25 @@ export default function SprintDetails() {
       if (editingProject) {
         await projectService.update(editingProject.id, projectFormData);
       } else {
-        await projectService.create({
+        const criado = await projectService.create({
           ...projectFormData,
           sprint: sprintId!,
         });
+        // Só aplica a diferença se a pessoa mexeu: sem escolha, ou com a escolha igual à padrão,
+        // o projeto fica como nasceu. O projeto recém-criado está vazio, então remover é seguro.
+        if (hasPermission(user, 'manage_projects') && etapasEscolhidas.length > 0 && criado?.id) {
+          const { remover, adicionar, ordem } = diferencaDeEtapas(etapasEscolhidas, etapasGlobais);
+          if (remover.length > 0 || adicionar.length > 0) {
+            try {
+              await Promise.all(remover.map((k) => projectService.removeKanbanStage(criado.id, k).catch(() => null)));
+              await Promise.all(adicionar.map((k) => projectService.addKanbanStage(criado.id, k).catch(() => null)));
+              await projectService.updateKanbanConfigReorder(criado.id, ordem);
+            } catch {
+              setAlertMessage('O projeto foi criado, mas não foi possível aplicar as etapas escolhidas. Ajuste em Configurações do projeto.');
+              setAlertDialogOpen(true);
+            }
+          }
+        }
       }
       setProjectDialogOpen(false);
       void loadData({ force: true });
@@ -1201,11 +1268,6 @@ export default function SprintDetails() {
     projects.find((p) => String(p.id) === String(selectedProjectForCard || '')),
   );
 
-  // Função para capitalizar a primeira letra
-  const capitalizeFirst = (str: string): string => {
-    return str.charAt(0).toUpperCase() + str.slice(1);
-  };
-
   // RF1 (PRD dez/2026): quando os campos novos do card são obrigatórios. ESPELHA
   // `projects/campos_novos.py`, que é quem faz valer: card NOVO exige sempre; card
   // existente só numa etapa de trabalho (exige dados e não é terminal); projeto de
@@ -1267,6 +1329,16 @@ export default function SprintDetails() {
       return;
     }
     
+    // Concluir com pedido de data pendente: o supervisor decide antes (o servidor também recusa).
+    if (cardFormData.status === 'finalizado' && editingCard && editingCard.status !== 'finalizado') {
+      const impedimento = impedimentoParaConcluir(editingCard);
+      if (impedimento) {
+        setCardFormError(impedimento);
+        setCardFormLoading(false);
+        return;
+      }
+    }
+
     // Verificar se está editando um card de sprint finalizada
     if (editingCard && isCardFromFinishedSprint(editingCard)) {
       setCardFormError('Cards de sprints finalizadas não podem ser editados.');
@@ -1289,13 +1361,17 @@ export default function SprintDetails() {
     if (requiresRequiredData(cardFormData.status) || exigeCamposNovos(cardFormData.status, !editingCard)) {
       const validation = validateCardRequiredData(cardFormData);
       if (!validation.valid) {
-        const missingList = validation.missing.map((item, index) => `${index + 1}. ${capitalizeFirst(item)}`).join('\n');
+        const missingList = explicarPendencias(validation.missing, cardFormData, {
+          prioridade: { atuais: CARD_PRIORITIES_ATUAIS, antigas: CARD_PRIORITIES_ANTIGAS },
+          area: { atuais: CARD_AREAS_ATUAIS, antigas: CARD_AREAS_ANTIGAS },
+          tipo: { atuais: CARD_TYPES_ATUAIS, antigas: CARD_TYPES_ANTIGOS },
+        });
         const stageLabel = cardFormData.status === 'em_desenvolvimento' ? 'Em Desenvolvimento' :
                           cardFormData.status === 'parado_pendencias' ? 'Parado por Pendências' :
                           cardFormData.status === 'em_homologacao' ? 'Em Homologação' :
                           cardFormData.status === 'finalizado' ? 'Concluído' :
                           (CARD_STATUSES.find((st) => st.value === cardFormData.status)?.label ?? cardFormData.status);
-        setCardFormError(`Para o status "${stageLabel}", é necessário preencher:\n\n${missingList}.`);
+        setCardFormError(`Para o status "${stageLabel}", corrija:\n\n${missingList}`);
         setCardFormLoading(false);
         return;
       }
@@ -2097,7 +2173,7 @@ export default function SprintDetails() {
 
   // Cards do "Meus Cards" (só calculado com o filtro ligado). Mesma regra de
   // projetos do quadro por projeto: Sugestões e Suporte ficam de fora.
-  const projetosMeusCards = meusCardsAtivo
+  const projetosMeusCards = (meusCardsAtivo || meusCardsPorStatus)
     ? sprintProjects.filter((p) => {
         const nome = normalizeProjectName(p.nome || '');
         return nome !== 'sugestoes' && nome !== 'suporte';
@@ -2105,7 +2181,7 @@ export default function SprintDetails() {
     : [];
   // Ordenação aplicada à lista TODA, não projeto a projeto: na visão por status
   // os projetos dividem a coluna, e a ordem escolhida tem de valer entre eles.
-  const cardsMeusCards = meusCardsAtivo
+  const cardsMeusCards = (meusCardsAtivo || meusCardsPorStatus)
     ? getFilteredAndSortedCards(projetosMeusCards.flatMap((p) => getCardsForProject(p.id)))
     : [];
   const projetosComCardsMeusCards = new Set(cardsMeusCards.map((c) => String(c.projeto))).size;
@@ -2114,7 +2190,7 @@ export default function SprintDetails() {
   // Um status que nenhuma etapa conhece (ex.: etapa removida do projeto) ganha
   // coluna própria no fim — sumir com o card em silêncio seria pior.
   const colunasMeusCards = (() => {
-    if (!meusCardsAtivo || !meusCardsPorStatus) return [] as ProjectStageConfig[];
+    if (!meusCardsPorStatus) return [] as ProjectStageConfig[];
     const idsComCard = new Set(cardsMeusCards.map((c) => String(c.projeto)));
     const listas = projetosMeusCards
       .filter((p) => idsComCard.has(String(p.id)))
@@ -2128,7 +2204,7 @@ export default function SprintDetails() {
       if (!colunas.some((c) => c.id === card.status)) {
         colunas.push({
           id: card.status,
-          label: CARD_STATUSES.find((st) => st.value === card.status)?.label ?? String(card.status),
+          label: OPCOES_DE_STATUS.find((st) => st.value === card.status)?.label ?? String(card.status),
           is_terminal: false,
           requires_required_data: false,
         });
@@ -2231,6 +2307,27 @@ export default function SprintDetails() {
                   Projeto
                 </Button>
               )}
+              {podeAprovar && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => abrirAprovacoes()}
+                  className="gap-2"
+                >
+                  <ClipboardCheck className="h-4 w-4" />
+                  Aprovações ({totalPendente})
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => abrirDemandas('minhas')}
+                className="gap-2"
+                title="Editar ou retirar as demandas que você criou e ainda não foram avaliadas"
+              >
+                <Lightbulb className="h-4 w-4" />
+                Minhas demandas
+              </Button>
               {(podeArquivarProjetos || canCreate) && (
                 <Button
                   type="button"
@@ -2278,7 +2375,9 @@ export default function SprintDetails() {
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => navigate(ROUTES.sprintGerenciar)}
+                  onClick={() => navigate(ROUTES.sprintGerenciar, {
+                    state: retornoPara(ROUTES.sprintPorId(String(sprint.id)), 'Sprint'),
+                  })}
                   className="gap-2"
                 >
                   <FolderKanban className="h-4 w-4" />
@@ -2481,7 +2580,7 @@ export default function SprintDetails() {
                       <Filter className="h-4 w-4 shrink-0 text-[var(--color-muted-foreground)]" />
                       <span className="min-w-0 truncate text-left text-sm whitespace-nowrap">
                         {projectStatusFilter
-                          ? CARD_STATUSES.find((s) => s.value === projectStatusFilter)?.label ??
+                          ? OPCOES_DE_STATUS.find((s) => s.value === projectStatusFilter)?.label ??
                             'Status'
                           : 'Todos os status'}
                       </span>
@@ -2516,7 +2615,7 @@ export default function SprintDetails() {
                       <span className="flex-1 text-left font-medium">Todos os status</span>
                     </DropdownMenuItem>
                     <DropdownMenuSeparator className="my-1.5" />
-                    {CARD_STATUSES.map((st) => (
+                    {OPCOES_DE_STATUS.map((st) => (
                       <DropdownMenuItem
                         key={st.value}
                         className="gap-2 rounded-md py-2.5"
@@ -2638,17 +2737,19 @@ export default function SprintDetails() {
         )}
       </div>
 
-      {/* Meus Cards: resumo e a flag "Por status" */}
-      {viewMode === 'kanban' && meusCardsAtivo && (
+      {/* Resumo e a flag "Por status": no Meus Cards e também na visão geral da sprint */}
+      {viewMode === 'kanban' && (meusCardsAtivo || sprintProjects.length > 0) && (
         <div className="mb-[16px] flex flex-shrink-0 items-center justify-between gap-[12px]">
           <div>
             <h2 className="text-base font-semibold text-[var(--color-foreground)]">
-              Meus Cards · {sprint.nome}
+              {meusCardsAtivo ? 'Meus Cards' : 'Visão geral'} · {sprint.nome}
             </h2>
-            <p className="text-xs text-[var(--color-muted-foreground)]">
-              {cardsMeusCards.length} {cardsMeusCards.length === 1 ? 'card' : 'cards'} em{' '}
-              {projetosComCardsMeusCards} {projetosComCardsMeusCards === 1 ? 'projeto' : 'projetos'}
-            </p>
+            {(meusCardsAtivo || meusCardsPorStatus) && (
+              <p className="text-xs text-[var(--color-muted-foreground)]">
+                {cardsMeusCards.length} {cardsMeusCards.length === 1 ? 'card' : 'cards'} em{' '}
+                {projetosComCardsMeusCards} {projetosComCardsMeusCards === 1 ? 'projeto' : 'projetos'}
+              </p>
+            )}
           </div>
           <Button
             type="button"
@@ -2665,15 +2766,15 @@ export default function SprintDetails() {
         </div>
       )}
 
-      {/* Meus Cards, "Por status": um kanban só, uma coluna por status */}
-      {viewMode === 'kanban' && meusCardsAtivo && meusCardsPorStatus && (
+      {/* "Por status": um kanban só, uma coluna por status */}
+      {viewMode === 'kanban' && meusCardsPorStatus && (
         <div className="flex-1 min-h-0 flex flex-col">
           {cardsMeusCards.length === 0 ? (
             <Card className="flex-1">
               <CardContent className="flex h-full flex-col items-center justify-center py-[48px]">
                 <LayoutGrid className="mb-[16px] h-[48px] w-[48px] text-[var(--color-muted-foreground)]" />
                 <p className="text-lg font-medium text-[var(--color-foreground)]">
-                  Nenhum card seu nesta sprint
+                  {meusCardsAtivo ? 'Nenhum card seu nesta sprint' : 'Nenhum card nesta sprint com esses filtros'}
                 </p>
               </CardContent>
             </Card>
@@ -2715,7 +2816,7 @@ export default function SprintDetails() {
       )}
 
       {/* Kanban de Projetos */}
-      {viewMode === 'kanban' && !(meusCardsAtivo && meusCardsPorStatus) && (
+      {viewMode === 'kanban' && !meusCardsPorStatus && (
       <div className="flex-1 min-h-0 flex flex-col">
         {sprintProjects.length === 0 ? (
           <Card className="flex-1">
@@ -3325,6 +3426,39 @@ export default function SprintDetails() {
               />
             </div>
 
+            {/* Etapas iniciais do kanban: só ao criar, e só para quem gerencia projetos */}
+            {!editingProject && hasPermission(user, 'manage_projects') && (
+              <div className="space-y-[8px]">
+                <Label>Etapas iniciais do Kanban</Label>
+                {carregandoEtapas ? (
+                  <div className="flex items-center gap-[8px] text-sm text-[var(--color-muted-foreground)]">
+                    <Loader2 className="h-[16px] w-[16px] animate-spin" />
+                    Carregando etapas...
+                  </div>
+                ) : (
+                  <>
+                    <div className="max-h-[200px] space-y-[8px] overflow-y-auto rounded-[10px] border border-[var(--color-border)] bg-[var(--color-muted)]/20 p-[12px]">
+                      {ordenarEtapas(etapasGlobais).map((etapa) => (
+                        <label key={etapa.key} className="flex cursor-pointer select-none items-center gap-[10px]">
+                          <input
+                            type="checkbox"
+                            checked={etapasEscolhidas.includes(etapa.key)}
+                            onChange={(e) => setEtapasEscolhidas((prev) => (
+                              e.target.checked ? Array.from(new Set([...prev, etapa.key])) : prev.filter((k) => k !== etapa.key)
+                            ))}
+                          />
+                          <span className="text-sm">{etapa.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                    <p className="text-xs text-[var(--color-muted-foreground)]">
+                      Se nenhuma etapa for marcada, o projeto é criado com as etapas padrão.
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+
             {projectFormError && (
               <div className="p-[8px] text-sm text-[var(--color-destructive)] bg-red-50 border border-red-200 rounded-[8px]">
                 {projectFormError}
@@ -3709,6 +3843,17 @@ export default function SprintDetails() {
               podeEditarPrazo={hasPermission(user, 'edit_prazo_solicitante')}
               prazoJaGravado={!!editingCard}
               piscarFaltantes={!!editingCard}
+              travadas={datasTravadas(editingCard)}
+              acaoDaData={(campo) => (
+                <SolicitarMudancaDeData
+                  card={editingCard}
+                  campo={campo}
+                  onSolicitar={(c) => {
+                    setDueDateRequestCampo(c);
+                    setDueDateRequestOpen(true);
+                  }}
+                />
+              )}
               erros={{
                 solicitante_id: errosCamposNovos.solicitante_id,
                 contato_id: errosCamposNovos.contato_id,
@@ -3752,36 +3897,21 @@ export default function SprintDetails() {
                     const newDataFim = e.target.value;
                     setCardFormData({ ...cardFormData, data_fim: newDataFim });
                   }}
-                  disabled={Boolean(
-                    editingCard &&
-                    editingCard.status === 'em_desenvolvimento' &&
-                    !hasPermission(user, 'approve_due_date_requests')
-                  )}
+                  disabled={datasTravadas(editingCard).includes('data_fim')}
                 />
                 <SituacaoDoPrazo card={editingCard} />
-                {editingCard?.responsavel &&
-                  String(editingCard.responsavel) === String(user?.id) &&
-                  editingCard?.data_fim &&
-                  !['finalizado', 'inviabilizado'].includes(editingCard.status) && (
-                  <div className="flex items-center justify-end">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="h-[40px] px-[16px] text-sm"
-                      onClick={() => setDueDateRequestOpen(true)}
-                    >
-                      Solicitar mudança de data
-                    </Button>
-                  </div>
-                )}
+                <SolicitarMudancaDeData
+                  card={editingCard}
+                  campo="data_fim"
+                  onSolicitar={(c) => {
+                    setDueDateRequestCampo(c);
+                    setDueDateRequestOpen(true);
+                  }}
+                />
                 {cardFormData.status === 'em_desenvolvimento' && (
                   <p className="text-xs text-[var(--color-muted-foreground)]">
                     * Obrigatório para cards em desenvolvimento (sugerida baseada na estimativa de complexidade)
-                    {editingCard && editingCard.status === 'em_desenvolvimento' && !hasPermission(user, 'approve_due_date_requests') && (
-                      <span className="block mt-1 text-[var(--color-destructive)]">
-                        Você não tem permissão para alterar o prazo de entrega de cards em desenvolvimento; use "Solicitar mudança de data".
-                      </span>
-                    )}
+                    
                   </p>
                 )}
               </div>
@@ -3817,8 +3947,12 @@ export default function SprintDetails() {
               open={dueDateRequestOpen}
               onOpenChange={setDueDateRequestOpen}
               preselectedCardId={editingCard?.id || null}
+              preselectedCampo={dueDateRequestCampo}
               onCreated={() => {
                 void loadData({ force: true });
+                // O pedido de quem aprova já muda a data: o formulário aberto ficaria
+                // com o valor antigo, e salvá-lo bateria na trava. Reabre-se pelo card.
+                closeCardDialog();
               }}
             />
 

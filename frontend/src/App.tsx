@@ -10,7 +10,8 @@ import Sprints from './pages/Sprints';
 import SprintEntryRedirect from './components/SprintEntryRedirect';
 import SprintDetails from './pages/SprintDetails';
 import ProjectDetails from './pages/ProjectDetails';
-import Projects from './pages/Projects';
+import Cards from './pages/Cards';
+import Capacidade from './pages/Capacidade';
 import People from './pages/People';
 import Priorities from './pages/Priorities';
 import MyTasks from './pages/MyTasks';
@@ -214,11 +215,18 @@ function AppRoutes() {
               <ProjectDetails />
             </PermissionRoute>
           } />
-        <Route path={ROUTES.projetos.replace(/^\//, '')} element={
+        <Route path={ROUTES.cards.replace(/^\//, '')} element={
             <PermissionRoute codename="view_content">
-              <Projects />
+              <Cards />
             </PermissionRoute>
           } />
+        <Route path={ROUTES.capacidade.replace(/^\//, '')} element={
+            <PermissionRoute codename="view_content">
+              <Capacidade />
+            </PermissionRoute>
+          } />
+        {/* A tela de Projetos saiu (PRD RF9): o que ela fazia está na Sprint. */}
+        <Route path={ROUTES.projetos.replace(/^\//, '')} element={<Navigate to={ROUTES.sprint} replace />} />
         <Route path={ROUTES.pessoas.replace(/^\//, '')} element={
             <PermissionRoute codename="view_content">
               <People />
@@ -280,7 +288,7 @@ function AppRoutes() {
         <Route path="support" element={<Navigate to={ROUTES.suporte} replace />} />
         <Route path="geekday" element={<Navigate to={ROUTES.diaGeek} replace />} />
         <Route path="settings" element={<Navigate to={ROUTES.configuracoes} replace />} />
-        <Route path="projects" element={<Navigate to={ROUTES.projetos} replace />} />
+        <Route path="projects" element={<Navigate to={ROUTES.sprint} replace />} />
         <Route path="projects/:id/card/:cardId" element={<LegacyProjectCardRedirect />} />
         <Route path="projects/:id" element={<LegacyProjectToProjeto />} />
       </Route>

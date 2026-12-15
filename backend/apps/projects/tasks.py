@@ -12,6 +12,20 @@ logger = logging.getLogger(__name__)
 
 
 @shared_task
+def empurrar_atrasos_do_dia():
+    """Uma vez por dia: empurra os cards a desenvolver que ficam atrás de um card atrasado.
+
+    A regra, o porquê e a idempotência (repetir no mesmo dia não anda de novo) estão em
+    `empurrar_atrasos`. O worker não recarrega: reinicie-o depois de mexer aqui.
+    """
+    from . import empurrar_atrasos
+
+    itens = empurrar_atrasos.aplicar()
+    logger.info('[empurrar_atrasos] %s card(s) empurrado(s)', len(itens))
+    return len(itens)
+
+
+@shared_task
 def check_card_deadlines():
     """
     Verifica cards com data_fim próxima e cria notificações de alerta.

@@ -443,13 +443,15 @@ class _CenariosDoPainelDeSolicitacoes:
             resp = await self._post('/api/card-date-change-requests/', {
                 'card': self.card_aberto.id,
                 'requested_date': (timezone.now() + timedelta(days=9)).isoformat(),
+                'reason': 'dependência externa atrasou',
             })
             self.assertEqual(resp.status_code, 201, resp.content)
             await self._esperar(s_esp, 'espectador')
 
+            # Recusar exige o motivo (RF2).
             resp = await self._post(
                 f'/api/card-date-change-requests/{resp.json()["id"]}/reject/',
-                como='aprovador')
+                {'reason': 'sem folga na sprint'}, como='aprovador')
             self.assertEqual(resp.status_code, 200, resp.content)
             await self._esperar(s_esp, 'espectador')
         finally:

@@ -11,6 +11,7 @@ from .views import (
     CardAnexoViewSet,
 )
 from .dashboard import DashboardResumoView
+from .views_capacidade import CapacidadeViewSet
 from .feriados_api import FeriadosCadastradosViewSet, FeriadosView
 
 router = DefaultRouter()
@@ -36,6 +37,13 @@ router.register(r'feriados-cadastrados', FeriadosCadastradosViewSet, basename='f
 
 urlpatterns = [
     path('dashboard/resumo/', DashboardResumoView.as_view(), name='dashboard-resumo'),
+    # Visão de capacidade (RF4): o calendário e uma rota por aba.
+    path('capacidade/', CapacidadeViewSet.as_view({'get': 'list'}), name='capacidade'),
+    path('capacidade/backlog/', CapacidadeViewSet.as_view({'get': 'backlog'}), name='capacidade-backlog'),
+    path('capacidade/cards-dos-devs/', CapacidadeViewSet.as_view({'get': 'cards_dos_devs'}), name='capacidade-cards'),
+    path('capacidade/terceira-sprint/', CapacidadeViewSet.as_view({'get': 'terceira_sprint'}), name='capacidade-3sprint'),
+    path('capacidade/encaixe/', CapacidadeViewSet.as_view({'post': 'encaixe_simular'}), name='capacidade-encaixe'),
+    path('capacidade/suporte/', CapacidadeViewSet.as_view({'get': 'suporte'}), name='capacidade-suporte'),
     # Feriados para o SLA do Suporte, calculado no navegador. Ver feriados_api.py.
     path('feriados/', FeriadosView.as_view(), name='feriados'),
     # Preferências de notificação (single-resource — não usa router)

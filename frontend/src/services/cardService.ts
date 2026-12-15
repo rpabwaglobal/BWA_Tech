@@ -1,4 +1,18 @@
 import api from './api';
+import type { LinhaDaTabela } from '@/lib/tabelaDeCards';
+
+/** Uma linha do log de mudanças do card. */
+export type LinhaDoLog = {
+  id: number;
+  criado_em: string;
+  usuario_nome: string;
+  campo_rotulo: string;
+  valor_anterior: string;
+  valor_novo: string;
+  acao_display: string;
+  motivo: string;
+  aprovado_por: string;
+};
 
 export type PassagemDeSprint = {
   sprint: string;
@@ -111,9 +125,33 @@ export type Card = {
    * `pedidoFeedbackService.buscarPedidoDoCard`.
    */
   gerar_formulario_feedback?: boolean;
+  /** Datas (campos) com pedido de mudança esperando aprovação: o selo "Mudança pendente". */
+  datas_pendentes?: string[];
   created_at?: string;
   updated_at?: string;
 };
+
+export interface IndicadorPorSprint { sprint: string; ordem: string }
+export interface Indicadores {
+  total_de_cards: number;
+  prazo_ao_solicitante: {
+    total: number; no_prazo: number; percentual: number | null; sem_registro: number;
+    por_sprint: (IndicadorPorSprint & { total: number; no_prazo: number; percentual: number })[];
+  };
+  solicitacoes: Record<'real' | 'previsto', {
+    total: number; aprovadas: number; recusadas: number; pendentes: number;
+    por_sprint: (IndicadorPorSprint & { total: number; aprovadas: number; recusadas: number; pendentes: number })[];
+  }>;
+  encaixes: {
+    criados: number; empurrados: number;
+    por_sprint: (IndicadorPorSprint & { criados: number; empurrados: number })[];
+  };
+  por_area: { valor: string; quantidade: number }[];
+  por_tipo: { valor: string; quantidade: number }[];
+  por_prioridade: { valor: string; quantidade: number }[];
+  /** `valor` é o nome do projeto; `projeto` é o id, para o clique abrir a Tela de cards nele. */
+  por_projeto: { valor: string; projeto: number; quantidade: number }[];
+}
 
 export type CardCreate = {
   /** Só na ida para Inviabilizado: obrigatório, vai para o log (PRD RF1). Não é lido de volta. */
@@ -256,6 +294,10 @@ export type CardForMetrics = {
   status: string;
   area: string;
   tipo: string;
+  // Só para os filtros do topo das Métricas (valem para a página inteira).
+  prioridade?: string;
+  solicitante_nome?: string;
+  contato_nome?: string;
   responsavel: number | null;
   projeto: number;
   projeto_nome: string;
@@ -493,6 +535,26 @@ export const cardService = {
     }
     
     return allCards;
+  },
+
+  /** A Tela de cards (RF7): uma página da tabela, já filtrada e ordenada pelo servidor. */
+  async tabela(
+    params: Record<string, string | number>,
+  ): Promise<{ count: number; results: LinhaDaTabela[] }> {
+    const response = await api.get('/cards/tabela/', { params });
+    return response.data;
+  },
+
+  /** O log de mudanças do card (RF3). Exige a permissão `view_card_log`. */
+  async logMudancas(id: string | number): Promise<LinhaDoLog[]> {
+    const response = await api.get(`/cards/${id}/log-mudancas/`, { params: { page_size: 200 } });
+    return Array.isArray(response.data) ? response.data : response.data.results;
+  },
+
+  /** Indicadores da tela Métricas (RF6), sobre os cards dos filtros. */
+  async indicadores(params: Record<string, string>): Promise<Indicadores> {
+    const response = await api.get<Indicadores>('/cards/indicadores/', { params });
+    return response.data;
   },
 
   async getById(id: string): Promise<Card> {

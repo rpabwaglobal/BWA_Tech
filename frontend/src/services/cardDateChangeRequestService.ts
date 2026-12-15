@@ -7,7 +7,16 @@ export type CardDueDateChangeRequest = {
   card_detail?: Card;
   requested_by: string;
   requested_by_name?: string | null;
-  requested_date: string; // ISO / datetime (nova data e hora de entrega)
+  /** Qual das quatro datas muda (RF2). Pedidos antigos são `data_fim`. */
+  campo?: string;
+  campo_display?: string;
+  /** A data que o card tem hoje nesse campo. */
+  valor_atual?: string | null;
+  prazo_solicitante?: string | null;
+  /** A nova data de fim passa do Prazo para o Solicitante: a aprovação avisa. */
+  passa_do_prazo_solicitante?: boolean;
+  review_reason?: string;
+  requested_date: string; // ISO / datetime da nova data
   reason?: string | null;
   status: 'pending' | 'approved' | 'rejected';
   status_display?: string;
@@ -26,7 +35,7 @@ type PaginatedResponse<T> = {
 };
 
 export const cardDateChangeRequestService = {
-  async create(data: { card: string; requested_date: string; reason?: string | null }): Promise<CardDueDateChangeRequest> {
+  async create(data: { card: string; campo?: string; requested_date: string; reason?: string | null }): Promise<CardDueDateChangeRequest> {
     const response = await api.post<CardDueDateChangeRequest>('/card-date-change-requests/', data);
     return response.data;
   },
@@ -68,8 +77,9 @@ export const cardDateChangeRequestService = {
     return response.data;
   },
 
-  async reject(id: number): Promise<CardDueDateChangeRequest> {
-    const response = await api.post<CardDueDateChangeRequest>(`/card-date-change-requests/${id}/reject/`);
+  async reject(id: number, reason: string): Promise<CardDueDateChangeRequest> {
+    const response = await api.post<CardDueDateChangeRequest>(
+      `/card-date-change-requests/${id}/reject/`, { reason });
     return response.data;
   },
 };

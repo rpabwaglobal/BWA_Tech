@@ -15,8 +15,8 @@
 | **Banco / mídia**                | Postgres 16.6 (container `db`) + volume Docker `backend_media` (FileSystemStorage)       |
 | **Automação**                    | Celery worker + beat (alertas de prazo, fechamento de sprint e de semana, feedbacks)     |
 | **Permissão**                    | Catálogo próprio — `view_content` é o piso de leitura; ver *Como acessar*                |
-| **Versão desta doc**             | escrita sobre a **v4.0.0**                                            |
-| **Última atualização deste doc** | 2026-12-14 (mudanças do PRD de dez/2026 descritas como *não lançadas*)                   |
+| **Versão desta doc**             | escrita sobre a **v5.0.0**                                            |
+| **Última atualização deste doc** | 2026-12-15 (mudanças do PRD de dez/2026 descritas como *não lançadas*)                   |
 
 ---
 

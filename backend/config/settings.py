@@ -507,6 +507,14 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'apps.projects.tasks.check_card_deadlines',
         'schedule': 60.0,  # A cada 60 segundos
     },
+    'empurrar-atrasos-do-dia': {
+        'task': 'apps.projects.tasks.empurrar_atrasos_do_dia',
+        # Uma vez por dia, às 8h (Brasília): empurra as datas previstas dos cards a desenvolver
+        # que ficam atrás de um card atrasado em andamento (PRD RF4/RF5, decisão de 15/12/2026).
+        # 8h, e não de madrugada, para haver gente no sistema se algo sair diferente do esperado.
+        # É idempotente: se rodar de novo no mesmo dia, não anda nada.
+        'schedule': crontab(hour=8, minute=0),
+    },
     'verificar-fechamento-automatico-semana': {
         'task': 'apps.projects.tasks.verificar_fechamento_automatico_semana',
         'schedule': 60.0,  # A cada 60 segundos
