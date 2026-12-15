@@ -191,6 +191,16 @@ python manage.py reconstruir_historico_sprints --revisao pares.csv --aplicar
 
 O CSV traz os pares confirmados à mão (`anterior_card`, `seguinte_card` e `MESMO_CARD`; só entram os marcados com "sim"). **Tem dados reais: leve ao servidor por fora do git e apague depois.** O comando recusa um par que contradiga uma ligação comprovada e não sobrescreve sem `--refazer`; as linhas gravadas pela própria virada nunca são apagadas.
 
+### Juntar cards duplicados
+
+```bash
+# sem --executar só ensaia e mostra o texto do log
+python manage.py juntar_cards_duplicados --par 2529:2517
+python manage.py juntar_cards_duplicados --par 2529:2517 --executar
+```
+
+Cada `--par` é `CARD_QUE_FICA:CARD_DUPLICADO`, e **fica o mais novo**. O antigo vira uma linha no log do que fica (datas, status, dias úteis e cada linha do log dele) e é apagado. O comando só aceita cards do mesmo projeto, sprint, nome e responsável, e recusa apagar um duplicado que tenha score, anexo, pedido de feedback, de data ou de reabertura, evento, link ou comentário. **Apagar não tem volta e tira o card das métricas e do score de quem o fez:** rode sempre o ensaio antes. Isto **não** é o histórico de sprints: aquele liga o mesmo card em sprints seguidas; aqui os dois estão na mesma sprint. O CSV de revisão dos 67 grupos de nome repetido (`revisar_cards_duplicados.csv`) tem dados reais e fica fora do git.
+
 ### Feriados: não há mais o que sincronizar
 
 O comando `sync_feriados_natal`, a tabela de cache e a variável

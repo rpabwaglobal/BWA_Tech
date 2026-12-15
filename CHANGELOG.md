@@ -100,6 +100,18 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 5.1.0
+
+Data: 15/12/2026 · migração de banco: **não**
+
+**O que mudou para quem opera**
+
+- **Dá para juntar um card duplicado no card que fica.** Quando o mesmo trabalho foi lançado duas vezes na mesma sprint (caso real: o 2517 e o 2529, "Inteligência Contábil - Layout", sprint 14.26), o comando `juntar_cards_duplicados --par CARD_QUE_FICA:CARD_DUPLICADO` deixa o card **mais novo** e apaga o antigo. O que o antigo era não se perde: uma linha no log do que fica guarda as datas, o status, os dias úteis de desenvolvimento e cada linha do log dele.
+- **Ele só junta o que é de fato o mesmo trabalho** (mesmo projeto, sprint, nome e responsável) e se recusa a apagar um duplicado que tenha score, anexo, pedido de feedback, de data ou de reabertura, evento, link ou comentário, porque a linha de log não carrega isso. Recusa também o par invertido.
+- **Sem `--executar` só ensaia** e mostra o texto do log. Com vários `--par`, todos são validados antes de gravar qualquer um.
+- **O dev não recebe "Card Deletado"** por um card que continua existindo: a junção marca a exclusão para o aviso não sair.
+- **Atenção:** apagar não tem volta, e o card apagado deixa de contar nas métricas e no score de quem o fez.
+
 ## 5.0.0
 
 Data: 15/12/2026 · migração de banco: **sim** (`projects.0084`, tabela nova do log do projeto, e `0085`, dois campos novos na solicitação de data; as duas são aditivas e sem risco para os dados existentes)

@@ -836,6 +836,12 @@ def card_created_or_updated(sender, instance, created, **kwargs):
 def card_deleted(sender, instance, **kwargs):
     """Notificar quando um card é deletado"""
     user_ids = []
+    # Junção de duplicado (juntar_duplicados): o card continua existindo com o mesmo nome;
+    # dizer ao dev que ele foi "deletado" seria mentira. O quadro ainda precisa recarregar.
+    if getattr(instance, '_juncao_de_duplicado', False):
+        from .realtime import broadcast_kanban_changed
+        broadcast_kanban_changed(instance)
+        return
     
     if instance.responsavel:
         user_ids.append(instance.responsavel.id)
