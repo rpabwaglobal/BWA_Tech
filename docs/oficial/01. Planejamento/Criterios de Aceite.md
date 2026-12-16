@@ -157,6 +157,8 @@
 - [ ] Quando o portal volta, o Suporte **religa sozinho**, sem reiniciar nada. *(Coberto: `test_religa_sozinho_quando_o_portal_volta`.)*
 - [ ] Um erro HTTP do portal (400, 404) **não** abre o circuito — prova que há alguém do outro lado.
 - [ ] A página de Suporte é acessível **mesmo sem permissão**, para que se possa pedir acesso. *(Manual.)*
+- [ ] No chamado aberto, o campo "Descrição da resolução" expande e recolhe pelo botão ao lado do rótulo e aceita ajuste de altura arrastando o canto. *(Manual, **ainda não verificado**.)*
+- [ ] Sair do Suporte e voltar mostra a lista na hora, sem "carregando", e ela se atualiza sozinha; recarregar a página (F5) ou trocar de usuário não mostra lista guardada. *(Manual, **ainda não verificado**.)*
 
 ### Feedback pós-entrega
 

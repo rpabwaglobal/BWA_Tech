@@ -41,6 +41,8 @@ import {
   Columns3,
   FileSpreadsheet,
   Download,
+  Maximize2,
+  Minimize2,
   CheckSquare,
   ArrowRightLeft,
   BarChart3,
@@ -124,6 +126,19 @@ import {
 } from '@/services/suporteResolucaoService';
 
 const SUPORTE_LIST_COLUMNS_STORAGE_KEY = 'bwa_suporte_list_columns_v1';
+
+/**
+ * A última lista de chamados que a tela recebeu, de quem estava logado.
+ *
+ * Reabrir o Suporte esperava ~2 s pela lista inteira do Portal (300 chamados, ~420 KB) antes de
+ * pintar qualquer coisa. Com isto a tela abre na hora com o que já viu e a listagem normal
+ * revalida por baixo (stale-while-revalidate).
+ *
+ * SÓ EM MEMÓRIA, de propósito: é dado de chamado (nome e e-mail de quem pediu), então não vai para
+ * o localStorage, onde sobreviveria ao logout. Recarregar a página (F5) começa do zero. A chave é
+ * o usuário: quem entra depois no mesmo navegador sem recarregar não recebe a lista do anterior.
+ */
+let ultimaListaDeChamados: { usuarioId: string; itens: ChamadoSuporte[] } | null = null;
 /** Tab atual persistida (RPA | Easy | Dashboards). */
 const SUPORTE_ACTIVE_TAB_STORAGE_KEY = 'bwa_suporte_active_tab_v1';
 
@@ -485,8 +500,12 @@ export default function Support() {
   const navigate = useNavigate();
   const assigneeName = user ? displayUserName(user) : '';
 
-  const [items, setItems] = useState<ChamadoSuporte[]>([]);
-  const [loading, setLoading] = useState(true);
+  const usuarioId = user?.id != null ? String(user.id) : '';
+  const listaGuardada =
+    usuarioId && ultimaListaDeChamados?.usuarioId === usuarioId ? ultimaListaDeChamados.itens : null;
+  const [items, setItems] = useState<ChamadoSuporte[]>(listaGuardada ?? []);
+  // Com lista guardada não há "carregando": ela já está na tela e a revalidação roda por baixo.
+  const [loading, setLoading] = useState(listaGuardada === null);
   const [error, setError] = useState<string | null>(null);
   const [detailChamado, setDetailChamado] = useState<ChamadoSuporte | null>(null);
   const [activeDrag, setActiveDrag] = useState<ChamadoSuporte | null>(null);
@@ -624,8 +643,16 @@ export default function Support() {
   }, []);
 
   useEffect(() => {
-    void load();
+    // Com a lista guardada na tela, a primeira busca é silenciosa: não pisca "carregando".
+    void load({ silent: listaGuardada !== null });
+    // `listaGuardada` só vale na montagem; reabrir a busca a cada mudança dele a repetiria.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
+
+  // Guarda o que está na tela (inclusive o efeito das edições locais) para a próxima abertura.
+  useEffect(() => {
+    if (usuarioId && !loading && !error) ultimaListaDeChamados = { usuarioId, itens: items };
+  }, [items, loading, error, usuarioId]);
 
   useEffect(() => {
     try {
@@ -2398,6 +2425,9 @@ export function ChamadoDetailDialog({
   const [pegarCardConfirmOpen, setPegarCardConfirmOpen] = useState(false);
   // Resolução: link + arquivo adicionados ao concluir (opcionais).
   const [resLink, setResLink] = useState('');
+  // Descrição da resolução: 3 linhas cabem pouco para quem escreve o passo a passo; o botão
+  // abre o campo, e a alça do canto ainda deixa ajustar a altura à mão.
+  const [descResolucaoExpandida, setDescResolucaoExpandida] = useState(false);
   const [resArquivo, setResArquivo] = useState<File | null>(null);
   const [resArquivoErr, setResArquivoErr] = useState<string | null>(null);
   const resArquivoInputRef = useRef<HTMLInputElement | null>(null);
@@ -2788,12 +2818,26 @@ export function ChamadoDetailDialog({
             </div>
           ) : (
             <div className="grid gap-[6px]" onPointerDown={(e) => e.stopPropagation()}>
-              <Label
-                htmlFor={`desc-resolucao-${chamado.id}`}
-                className="text-[10px] font-medium uppercase tracking-wide text-[var(--color-muted-foreground)]"
-              >
-                Descrição da resolução
-              </Label>
+              <div className="flex items-center justify-between">
+                <Label
+                  htmlFor={`desc-resolucao-${chamado.id}`}
+                  className="text-[10px] font-medium uppercase tracking-wide text-[var(--color-muted-foreground)]"
+                >
+                  Descrição da resolução
+                </Label>
+                <button
+                  type="button"
+                  onClick={() => setDescResolucaoExpandida((v) => !v)}
+                  aria-pressed={descResolucaoExpandida}
+                  className="inline-flex items-center gap-[4px] rounded-[6px] px-[6px] py-[2px] text-[11px] text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)] hover:text-[var(--color-foreground)]"
+                >
+                  {descResolucaoExpandida ? (
+                    <><Minimize2 className="h-[12px] w-[12px]" /> Recolher</>
+                  ) : (
+                    <><Maximize2 className="h-[12px] w-[12px]" /> Expandir</>
+                  )}
+                </button>
+              </div>
               <Textarea
                 id={`desc-resolucao-${chamado.id}`}
                 value={resolucaoDraft.note}
@@ -2802,9 +2846,9 @@ export function ChamadoDetailDialog({
                   resolucaoDraft.setNote(e.target.value);
                 }}
                 placeholder="Obrigatório para concluir o ticket…"
-                rows={3}
+                rows={descResolucaoExpandida ? 16 : 3}
                 disabled={resolucaoDraft.busy}
-                className="min-h-0 resize-none text-[12px]"
+                className="min-h-0 resize-y text-[12px]"
               />
 
               <Label

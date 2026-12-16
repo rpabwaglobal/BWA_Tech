@@ -100,6 +100,16 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 5.3.0
+
+Data: 16/12/2026 · migração de banco: **não**
+
+**O que mudou para quem usa**
+
+- **O campo "Descrição da resolução" do chamado pode ser expandido.** Ao abrir um chamado no Suporte, um botão Expandir/Recolher ao lado do rótulo aumenta o campo (de 3 para 16 linhas), e o canto dele também pode ser arrastado para ajustar a altura.
+- **Reabrir o Suporte mostra a última lista na hora.** A lista de chamados vinha inteira do portal (~300 chamados, ~2 s) antes de qualquer coisa aparecer. Agora a tela abre com a última lista que viu e atualiza por baixo, sem o "carregando". A lista fica só na memória do navegador e é de quem está logado: entrar de novo ou recarregar a página (F5) começa do zero, e o primeiro acesso continua esperando a resposta do portal.
+- **Limitação:** o portal ignora os filtros que o Suporte lhe manda e só devolve os 300 chamados mais recentes; chamado mais antigo que isso não aparece. Uma mudança no portal (PR em `back-portal-bwa-v5`) adiciona `status`, `tipo_id`, `limit` e `offset`; o Suporte só passa a usá-los depois que ela estiver publicada.
+
 ## 5.2.2
 
 Data: 16/12/2026 · migração de banco: **não**

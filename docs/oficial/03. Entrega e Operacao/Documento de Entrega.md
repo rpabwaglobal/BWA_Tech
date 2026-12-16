@@ -106,6 +106,7 @@ O que você vê depende das suas **permissões**, não do nome do seu cargo. Car
 - **Nada chega até você por fora do sistema.** Sem e-mail, sem push. As notificações vivem dentro da plataforma.
 - **O link de feedback é enviado à mão.** O sistema o disponibiliza; alguém precisa copiar e mandar.
 - **Se o portal de chamados cair, a tela de Suporte para** — e só ela. Ela volta sozinha quando o portal voltar.
+- **O Suporte só enxerga os 300 chamados mais recentes do portal.** A rota de listagem do portal corta nesse número quando não recebe o e-mail de quem abriu, e ignora os filtros que mandamos; chamado mais antigo que isso não aparece na tela nem nas métricas. A correção está em PR no portal (`status`, `tipo_id`, `limit`, `offset`) e, depois de publicada, exige uma mudança do nosso lado para usá-la. Não conferi quantos chamados existem além dos 300.
 - **Solicitante e Contato dependem do mesmo portal** *(dez/2026, ainda não lançado)*. Se ele cair, o formulário usa a **última lista que deu certo** e avisa a data dela; só uma instalação sem nenhuma lista guardada fica sem poder preencher esses campos.
 - **Cards antigos continuam com os valores antigos** de Prioridade, Área e Tipo até alguém reclassificá-los. Nada é alterado sozinho, e ao editar um card antigo numa etapa de trabalho o sistema pede os campos novos.
 - **O prazo para o solicitante só pode ser alterado por quem tem permissão** (supervisor e administrador), depois que o card existe. Quem cria o card pode defini-lo na criação.
