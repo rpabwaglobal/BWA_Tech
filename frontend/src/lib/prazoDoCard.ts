@@ -78,3 +78,30 @@ export function entregueAtrasado(card: {
 }): boolean {
   return entregueNoPrazo(card) === false;
 }
+
+/**
+ * O instante em que o prazo de um card ABERTO deve ser julgado.
+ *
+ * Card vivo: agora. RETRATO (RF9, o card que seguiu para outra sprint e aparece na
+ * antiga como estava ao sair): o fechamento DA SPRINT DA FOTO. A pergunta do retrato
+ * é "saiu atrasado?", não "está atrasado hoje?". Julgá-lo por hoje acendia
+ * "Atrasado" em foto cujo card vivo já tinha entregue no prazo (prazo 08/12,
+ * concluído em 07/12; a foto da sprint 14.26, fechada antes do prazo, aparecia
+ * atrasada).
+ *
+ * `null` = retrato sem a data da sprint dele: fora da pergunta, e quem chama
+ * trata como "sem selo" em vez de adivinhar.
+ */
+export function instanteDoVeredito(
+  card: {
+    seguiu_para?: string | null;
+    projeto_detail?: { sprint_detail?: { fechamento_em?: string | null } | null } | null;
+  },
+  agora: number = Date.now(),
+): number | null {
+  if (!card.seguiu_para) return agora;
+  const fechamento = card.projeto_detail?.sprint_detail?.fechamento_em;
+  if (!fechamento) return null;
+  const ms = new Date(fechamento).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}

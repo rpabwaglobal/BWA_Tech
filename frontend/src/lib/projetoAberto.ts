@@ -12,6 +12,18 @@ export function sprintDoCard(card: Card): { id: string; nome: string } | null {
   return { id: String(id), nome: detalhe?.sprint_detail?.nome ?? `Sprint ${id}` };
 }
 
+/**
+ * Chave de um card NA LISTA. O retrato (RF9) é uma cópia por sprint pela qual o card
+ * passou e carrega o MESMO `id` do card vivo; usar só o `id` repete a chave React na
+ * mesma coluna. Com chave repetida o React deixa nós soltos no DOM quando a lista
+ * encolhe: filtrando por um responsável, ficavam na coluna cards de outra pessoa,
+ * que o contador (`cards.length`) já não contava.
+ */
+export function chaveDoCard(card: Card): string {
+  if (!card.seguiu_para) return String(card.id);
+  return `${card.id}@${sprintDoCard(card)?.id ?? card.seguiu_para}`;
+}
+
 /** Sprints que têm card no projeto, da mais recente (id maior) para a mais antiga. */
 export function sprintsDosCards(cards: Card[]): { id: string; nome: string }[] {
   const vistas = new Map<string, string>();

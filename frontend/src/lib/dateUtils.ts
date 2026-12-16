@@ -1,4 +1,4 @@
-import { prazoVencido } from './prazoDoCard';
+import { instanteDoVeredito, prazoVencido } from './prazoDoCard';
 // A REGRA DE FERIADO SAIU DAQUI, e isso conserta mais do que uma duplicação.
 //
 // Este arquivo tinha a única implementação de feriados do frontend — fixos mais
@@ -117,9 +117,23 @@ export function formatDateTime(dateTimeString: string): string {
 // A comparação mora em `prazoDoCard`, junto com a da entrega: o prazo "18:30"
 // vale até 18:30:59 dos dois lados, senão o selo da tela contradiz o número
 // gravado na métrica.
-export function isCardAtrasado(card: { status: string; data_fim?: string | null }): boolean {
+//
+// RETRATO É JULGADO NO FECHAMENTO DA SPRINT DELE (RF9). O card que passou por uma sprint
+// e seguiu adiante aparece nela como estava ao sair, com o status de então. Julgá-lo pelo
+// prazo de HOJE acendia "Atrasado" em card que o card vivo já entregou no prazo (caso
+// real: prazo 08/12, concluído em 07/12 às 16:49; a foto da sprint 14.26, fechada antes
+// do prazo, aparecia atrasada ao lado dele em Concluído). Ver `instanteDoVeredito`.
+export function isCardAtrasado(
+  card: {
+    status: string;
+    data_fim?: string | null;
+    seguiu_para?: string | null;
+    projeto_detail?: { sprint_detail?: { fechamento_em?: string | null } | null } | null;
+  },
+): boolean {
   if (card.status !== 'em_desenvolvimento') return false;
-  return prazoVencido(card.data_fim);
+  const quando = instanteDoVeredito(card);
+  return quando !== null && prazoVencido(card.data_fim, quando);
 }
 
 /** Formata segundos corridos como "2d 5h", "12h", "45min". */

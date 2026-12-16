@@ -34,7 +34,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { sprintService, type SprintBundle } from '@/services/sprintService';
 import { cachedFetch, invalidateCache, METRICS_BUNDLE_CACHE_KEY } from '@/lib/cachedFetch';
-import { entregueAtrasado, prazoVencido } from '@/lib/prazoDoCard';
+import { entregueAtrasado, instanteDoVeredito, prazoVencido } from '@/lib/prazoDoCard';
 import { projectService } from '@/services/projectService';
 import {
   cardService, CARD_STATUSES, CARD_AREAS, CARD_TYPES, CARD_PRIORITIES,
@@ -1892,7 +1892,10 @@ export default function SprintDetails() {
     if (!card.data_fim) return false;
     if (card.status === 'inviabilizado') return false;
     if (card.status === 'finalizado') return entregueAtrasado(card);
-    return prazoVencido(card.data_fim);
+    // Retrato (card que seguiu para outra sprint): julgado no fechamento da sprint da foto,
+    // não por hoje. Ver `instanteDoVeredito`.
+    const quando = instanteDoVeredito(card);
+    return quando !== null && prazoVencido(card.data_fim, quando);
   };
 
   /** Nome base: «nome da sprint» - datahora (local), seguro para nome de arquivo */

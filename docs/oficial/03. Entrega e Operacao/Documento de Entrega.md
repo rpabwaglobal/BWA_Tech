@@ -102,6 +102,7 @@ O que você vê depende das suas **permissões**, não do nome do seu cargo. Car
 
 ## 7. Limitações conhecidas
 
+- **O selo "Atrasado" da foto de um card que seguiu para outra sprint usa o fechamento AGENDADO da sprint**, porque o sistema não registra a data real em que a sprint foi finalizada. Finalizada antes da data agendada, um card com prazo entre o clique e a data agendada é julgado como se tivesse saído antes do prazo.
 - **Nada chega até você por fora do sistema.** Sem e-mail, sem push. As notificações vivem dentro da plataforma.
 - **O link de feedback é enviado à mão.** O sistema o disponibiliza; alguém precisa copiar e mandar.
 - **Se o portal de chamados cair, a tela de Suporte para** — e só ela. Ela volta sozinha quando o portal voltar.

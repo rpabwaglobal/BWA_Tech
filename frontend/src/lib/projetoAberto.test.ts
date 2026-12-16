@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Card } from '@/services/cardService';
 import {
   CABECALHO_DA_EXPORTACAO,
+  chaveDoCard,
   filtrarPorSprintEStatus,
   linhasDaExportacao,
   sprintDoCard,
@@ -16,6 +17,17 @@ const card = (id: string, status: string, sprint?: number, extra: Partial<Card> 
     },
     ...extra,
   }) as unknown as Card;
+
+describe('chaveDoCard', () => {
+  it('o card vivo usa o id; cada retrato do mesmo card tem chave própria', () => {
+    const vivo = card('7', 'a_desenvolver', 15);
+    const retratoA = card('7', 'a_desenvolver', 13, { seguiu_para: 'Sprint 14' });
+    const retratoB = card('7', 'a_desenvolver', 14, { seguiu_para: 'Sprint 15' });
+    const chaves = [vivo, retratoA, retratoB].map(chaveDoCard);
+    expect(chaves[0]).toBe('7');
+    expect(new Set(chaves).size).toBe(3);
+  });
+});
 
 describe('projeto aberto', () => {
   const cards = [

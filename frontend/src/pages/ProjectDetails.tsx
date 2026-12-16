@@ -67,7 +67,7 @@ import {
 } from '@/services/cardService';
 import { LogDoProjetoDialog } from '@/components/LogDoProjetoDialog';
 import {
-  CABECALHO_DA_EXPORTACAO, filtrarPorSprintEStatus, linhasDaExportacao, sprintsDosCards,
+  CABECALHO_DA_EXPORTACAO, chaveDoCard, filtrarPorSprintEStatus, linhasDaExportacao, sprintsDosCards,
 } from '@/lib/projetoAberto';
 import { exportCardsToCSV, exportCardsToXLSX } from '@/lib/exportCards';
 import { CamposNovosCard } from '@/components/CamposNovosCard';
@@ -546,7 +546,7 @@ function KanbanColumn({
               Nenhum card
             </div>
           ) : (
-            <SortableContext items={cards.map((c) => c.id)} strategy={verticalListSortingStrategy}>
+            <SortableContext items={cards.map(chaveDoCard)} strategy={verticalListSortingStrategy}>
               {cards.map((card, indice) => (
                 // INVÓLUCRO só para a animação de entrada. Ela não pode ir no
                 // card: aquele nó recebe o `transform` do dnd-kit durante o
@@ -559,7 +559,7 @@ function KanbanColumn({
                 // base deixam o desfoque da tela começar a sair antes de os
                 // cards chegarem, para as duas coisas não competirem.
                 <div
-                  key={card.id}
+                  key={chaveDoCard(card)}
                   className="card-entra"
                   style={{ animationDelay: `${140 + Math.min(indice, 10) * 65}ms` }}
                 >
@@ -652,7 +652,8 @@ function KanbanCard({
   const isCardFinished = card.status === 'finalizado' || card.status === 'inviabilizado';
   const isInviabilizado = card.status === 'inviabilizado';
   // Desabilitar drag na sprint finalizada, card finalizado ou modo seleção (clique marca card)
-  const isDragDisabled = disabled || isCardFinished || selectionMode;
+  // Retrato de sprint anterior (RF9) é só leitura: mover a cópia moveria, por engano, o card vivo.
+  const isDragDisabled = disabled || isCardFinished || selectionMode || !!card.seguiu_para;
   // Permitir clique para visualização sempre (mesmo se sprint finalizada ou card finalizado)
   const canClick = true;
   // Permitir delete:
@@ -676,7 +677,7 @@ function KanbanCard({
     transition,
     isDragging,
   } = useSortable({ 
-    id: card.id,
+    id: chaveDoCard(card),
     disabled: isDragDisabled,
   });
 

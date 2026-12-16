@@ -100,6 +100,17 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 5.2.1
+
+Data: 16/12/2026 · migração de banco: **não**
+
+**O que mudou para quem usa**
+
+- **Card entregue no prazo deixa de aparecer como "Atrasado" ao lado dele mesmo.** Quando um card passa de uma sprint para outra, a sprint antiga guarda uma foto dele como estava ao sair. No projeto aberto (com "Todas as sprints") e na lista da Sprint, essa foto era julgada pelo prazo de hoje: card com prazo 08/12, concluído em 07/12 no prazo, aparecia em Concluído e também em Em Desenvolvimento com o selo "Atrasado". Agora a foto é julgada pelo **fechamento da sprint dela**: só leva o selo se o prazo vencia antes de a sprint fechar. Foto sem a data da sprint fica sem selo.
+- **Filtrar por responsável no projeto aberto não mostra mais card de outra pessoa.** Um card que passou por mais de uma sprint aparece uma vez por passagem, todas com o mesmo número, e a repetição fazia o quadro deixar cards soltos na coluna ao filtrar (o contador dizia 1 e a coluna mostrava 3). Cada passagem agora tem identidade própria.
+- **A foto de um card que já saiu da sprint não se arrasta mais** no quadro do projeto; antes, arrastá-la podia mover o card de verdade.
+- **Limitação:** o fechamento usado é a data agendada da sprint. Se uma sprint foi finalizada antes dela, a data real não é registrada, e um card com prazo entre o clique e a data agendada é julgado como se tivesse saído antes do prazo.
+
 ## 5.2.0
 
 Data: 16/12/2026 · migração de banco: **não**
