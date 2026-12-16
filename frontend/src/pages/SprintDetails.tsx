@@ -62,6 +62,18 @@ import type { Sprint } from '@/services/sprintService';
 import type { Project } from '@/services/projectService';
 import type { Card as CardType, CardLink } from '@/services/cardService';
 import { opcoesDeStatus } from '@/lib/tabelaDeCards';
+import { createPortal } from 'react-dom';
+import {
+  DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors,
+} from '@dnd-kit/core';
+import {
+  ANIMACAO_DE_SOLTAR_ESTILINGUE, MEDICAO_DO_ARRASTO, assentarCard, marcarArrastoNoDocumento,
+} from '@/lib/arrastar';
+import { ArrastoEstilingue } from '@/components/kanban/ArrastoEstilingue';
+import { CartaoArrastavel, ColunaSoltavel } from '@/components/kanban/ArrastoPorStatus';
+import { PendenciaModal } from '@/components/PendenciaModal';
+import { ConclusaoModal } from '@/components/ConclusaoModal';
+import { decidirMovimento } from '@/lib/arrastoPorStatus';
 import { diferencaDeEtapas, ETAPAS_PADRAO, ordenarEtapas } from '@/lib/etapasIniciais';
 import { kanbanStageService, type KanbanStage } from '@/services/kanbanStageService';
 import type { User as UserType } from '@/services/userService';
@@ -410,6 +422,16 @@ export default function SprintDetails() {
   // é só o filtro de responsável ligado no próprio usuário). NÃO é salvo: a tela sempre abre
   // na visão por projeto.
   const [meusCardsPorStatus, setMeusCardsPorStatus] = useState(false);
+  // Arrasto na visão "Por status": o card em voo e o fluxo que pede algo antes de mover
+  // (motivo de pendência/inviabilização, confirmação de conclusão).
+  const [cardArrastado, setCardArrastado] = useState<CardType | null>(null);
+  const [fluxoDoArrasto, setFluxoDoArrasto] = useState<
+    { tipo: 'pendencia' | 'inviabilizar' | 'concluir'; card: CardType } | null
+  >(null);
+  const sensoresPorStatus = useSensors(
+    // 4px separa o CLIQUE (abrir o card) do começo do arrasto; abaixo disso não é um gesto de mover.
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+  );
 
   // Deep-link `?dev=<id>` (Dashboard → "Meus Cards") — pré-filtra por responsável.
   useEffect(() => {
@@ -2213,6 +2235,163 @@ export default function SprintDetails() {
     return colunas;
   })();
 
+  // ---- Arrastar na visão "Por status" ----------------------------------------
+  // A decisão (pode? pede motivo? falta dado?) mora em `lib/arrastoPorStatus.ts`,
+  // com teste. Aqui só se executa o resultado. As regras espelham as de
+  // `ProjectDetails.handleDragEnd`: mudou lá, mude lá e aqui.
+  const rotuloDaEtapa = (id: string) =>
+    colunasMeusCards.find((c) => c.id === id)?.label
+    ?? OPCOES_DE_STATUS.find((st) => st.value === id)?.label
+    ?? id;
+
+  const mensagemDoServidor = (error: unknown, padrao: string): string => {
+    const dados = (error as { response?: { data?: unknown } })?.response?.data;
+    if (dados && typeof dados === 'object') {
+      const primeiro = Object.values(dados as Record<string, unknown>)[0];
+      if (Array.isArray(primeiro) && primeiro.length) return `${padrao}\n\n${String(primeiro[0])}`;
+      if (typeof primeiro === 'string') return `${padrao}\n\n${primeiro}`;
+    }
+    return padrao;
+  };
+
+  const avisar = (mensagem: string) => {
+    setAlertMessage(mensagem);
+    setAlertDialogOpen(true);
+  };
+
+  const registrarMovimento = async (card: CardType, tipo: string, descricao: string) => {
+    try {
+      await cardLogService.create({
+        card: card.id, tipo_evento: tipo, descricao, usuario: user?.id || null,
+      });
+      setLogsRefreshTrigger((prev) => prev + 1);
+    } catch (error) {
+      // O log não pode desfazer um movimento que o servidor já aceitou.
+      console.error('Erro ao criar log do card:', error);
+    }
+  };
+
+  /** Move o card JÁ (otimista) e desfaz se o servidor recusar. */
+  const moverCardArrastado = async (card: CardType, novoStatus: string, dataInicio?: string) => {
+    const anterior = card;
+    const extras = dataInicio ? { data_inicio: dataInicio } : {};
+    setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, status: novoStatus, ...extras } : c)));
+    assentarCard(card.id);
+    marcarAplicadoLocalmente(card.id);
+    try {
+      await cardService.update(card.id, { status: novoStatus, ...extras });
+      invalidateCardCaches();
+      await registrarMovimento(card, 'movimentado',
+        `${rotuloDaEtapa(anterior.status)} → ${rotuloDaEtapa(novoStatus)}`);
+    } catch (error) {
+      console.error('Erro ao mover card:', error);
+      setCards((prev) => prev.map((c) => (c.id === card.id ? anterior : c)));
+      avisar(mensagemDoServidor(error, `Não foi possível mover o card "${card.nome}".`));
+    }
+  };
+
+  const handleDragStartPorStatus = (event: { active: { id: string | number } }) => {
+    setCardArrastado(cards.find((c) => String(c.id) === String(event.active.id)) ?? null);
+    marcarArrastoNoDocumento(true);
+  };
+
+  /** Esc, ou soltar fora de coluna: não passa por `onDragEnd`, e sem isto o cursor de "agarrado" ficaria. */
+  const handleDragCancelPorStatus = () => {
+    setCardArrastado(null);
+    marcarArrastoNoDocumento(false);
+  };
+
+  const handleDragEndPorStatus = (event: { active: { id: string | number }; over: { id: string | number } | null }) => {
+    setCardArrastado(null);
+    marcarArrastoNoDocumento(false);
+    if (!event.over) return;
+    const card = cards.find((c) => String(c.id) === String(event.active.id));
+    if (!card) return;
+    const destino = String(event.over.id);
+    const projeto = projects.find((p) => String(p.id) === String(card.projeto));
+    const etapas = projectKanbanStagesByProjectId[String(card.projeto)]?.length
+      ? projectKanbanStagesByProjectId[String(card.projeto)]
+      : DEFAULT_SPRINT_STAGE_CONFIGS;
+
+    const decisao = decidirMovimento({
+      card,
+      destino,
+      etapasDoProjeto: etapas,
+      rotuloDoDestino: rotuloDaEtapa(destino),
+      nomeDoProjeto: projeto?.nome ?? '',
+      sprintFechada: isCardFromFinishedSprint(card),
+      projetoDeSistema: !!projeto?.is_system,
+      impedimentoParaConcluir: impedimentoParaConcluir(card),
+      opcaoAtual: (campo, valor) => ehOpcaoAtual(
+        campo === 'prioridade' ? CARD_PRIORITIES_ATUAIS
+          : campo === 'area' ? CARD_AREAS_ATUAIS : CARD_TYPES_ATUAIS,
+        valor ?? '',
+      ),
+    });
+
+    switch (decisao.tipo) {
+      case 'ignorar':
+        return;
+      case 'recusar':
+        avisar(decisao.mensagem);
+        return;
+      case 'faltam_dados':
+        avisar(
+          `O card "${card.nome}" não pode ir para "${rotuloDaEtapa(destino)}": faltam `
+          + `${decisao.faltando.join(', ')}.\n\nAbra o card, preencha e tente de novo.`,
+        );
+        return;
+      case 'pendencia':
+      case 'inviabilizar':
+      case 'concluir':
+        setFluxoDoArrasto({ tipo: decisao.tipo, card });
+        return;
+      case 'mover': {
+        let dataInicio: string | undefined;
+        if (decisao.preencherDataInicio) {
+          const agora = new Date();
+          const dois = (n: number) => String(n).padStart(2, '0');
+          dataInicio = `${agora.getFullYear()}-${dois(agora.getMonth() + 1)}-${dois(agora.getDate())}`
+            + `T${dois(agora.getHours())}:${dois(agora.getMinutes())}`;
+        }
+        void moverCardArrastado(card, destino, dataInicio);
+        return;
+      }
+    }
+  };
+
+  const confirmarFluxoDoArrasto = async (motivo?: string) => {
+    if (!fluxoDoArrasto) return;
+    const { tipo, card } = fluxoDoArrasto;
+    const novoStatus = tipo === 'pendencia' ? 'parado_pendencias'
+      : tipo === 'inviabilizar' ? 'inviabilizado' : 'finalizado';
+    // O servidor valida ANTES de o card mudar de coluna (motivo vazio, campo recusado):
+    // só depois da resposta ele se move, senão seria mover e voltar.
+    try {
+      await cardService.update(card.id, tipo === 'inviabilizar'
+        ? { status: novoStatus, motivo_inviabilizacao: motivo }
+        : { status: novoStatus });
+    } catch (error) {
+      console.error('Erro ao mover card:', error);
+      setFluxoDoArrasto(null);
+      avisar(mensagemDoServidor(error, `Não foi possível mover o card "${card.nome}" para "${rotuloDaEtapa(novoStatus)}".`
+        + (tipo === 'pendencia' ? '\n\nAbra o card, preencha os campos que faltam e tente de novo.' : '')));
+      return;
+    }
+    setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, status: novoStatus } : c)));
+    assentarCard(card.id);
+    marcarAplicadoLocalmente(card.id);
+    invalidateCardCaches();
+    const movimento = `${rotuloDaEtapa(card.status)} → ${rotuloDaEtapa(novoStatus)}`;
+    await registrarMovimento(
+      card,
+      tipo === 'pendencia' ? 'pendencia' : 'movimentado',
+      tipo === 'pendencia' ? `${movimento}\n\nMotivo: ${motivo}`
+        : tipo === 'inviabilizar' ? `${movimento}\n\nMotivo da inviabilização: ${motivo}` : movimento,
+    );
+    setFluxoDoArrasto(null);
+  };
+
   return (
     <div className="flex flex-col h-[calc(100vh-64px-64px)] min-h-0">
       {/* Header com botão voltar */}
@@ -2779,12 +2958,21 @@ export default function SprintDetails() {
               </CardContent>
             </Card>
           ) : (
+            <DndContext
+              sensors={sensoresPorStatus}
+              collisionDetection={pointerWithin}
+              measuring={MEDICAO_DO_ARRASTO}
+              onDragStart={handleDragStartPorStatus}
+              onDragEnd={handleDragEndPorStatus}
+              onDragCancel={handleDragCancelPorStatus}
+            >
             <div className="flex flex-1 min-h-0 gap-[16px] overflow-x-auto pb-[16px]">
               {colunasMeusCards.map((coluna) => {
                 const cardsDaColuna = cardsMeusCards.filter((c) => c.status === coluna.id);
                 return (
-                  <div
+                  <ColunaSoltavel
                     key={coluna.id}
+                    id={coluna.id}
                     className={cn(
                       'flex h-full w-[300px] flex-shrink-0 flex-col rounded-[12px] border',
                       'border-[var(--color-border)] bg-[var(--color-muted)]/30',
@@ -2800,17 +2988,41 @@ export default function SprintDetails() {
                     </div>
                     <div className="min-h-0 flex-1 space-y-[8px] overflow-y-auto p-[12px]">
                       {cardsDaColuna.length > 0 ? (
-                        cardsDaColuna.map((c) => renderCard(c, { mostrarProjeto: true }))
+                        cardsDaColuna.map((c) => (
+                          <CartaoArrastavel
+                            key={c.id}
+                            cardId={String(c.id)}
+                            desabilitado={
+                              c.status === 'finalizado' || c.status === 'inviabilizado'
+                              || !!c.seguiu_para || isCardFromFinishedSprint(c)
+                            }
+                          >
+                            {renderCard(c, { mostrarProjeto: true })}
+                          </CartaoArrastavel>
+                        ))
                       ) : (
                         <div className="py-[16px] text-center text-xs text-[var(--color-muted-foreground)]">
                           Nenhum card
                         </div>
                       )}
                     </div>
-                  </div>
+                  </ColunaSoltavel>
                 );
               })}
             </div>
+            {/* O CLONE VAI PARA O `body`: a tela vive dentro de `.pagina-entra`, cuja animação de
+                `transform` cria um containing block e desloca o `position: fixed` do overlay
+                (mesma razão do quadro do projeto). `createPortal` tira o nó dessa árvore no
+                DOM sem tirá-lo da árvore do React, então o `DndContext` ainda o enxerga. */}
+            {createPortal(
+              <DragOverlay dropAnimation={ANIMACAO_DE_SOLTAR_ESTILINGUE}>
+                {cardArrastado ? (
+                  <ArrastoEstilingue>{renderCard(cardArrastado, { mostrarProjeto: true })}</ArrastoEstilingue>
+                ) : null}
+              </DragOverlay>,
+              document.body,
+            )}
+            </DndContext>
           )}
         </div>
       )}
@@ -4194,6 +4406,34 @@ export default function SprintDetails() {
       </Dialog>
 
       {/* Alert Dialog */}
+      {/* Fluxos do arrasto na visão "Por status" */}
+      <PendenciaModal
+        isOpen={fluxoDoArrasto?.tipo === 'pendencia'}
+        onClose={() => setFluxoDoArrasto(null)}
+        onConfirm={confirmarFluxoDoArrasto}
+        cardName={fluxoDoArrasto?.card.nome ?? ''}
+      />
+      <PendenciaModal
+        isOpen={fluxoDoArrasto?.tipo === 'inviabilizar'}
+        onClose={() => setFluxoDoArrasto(null)}
+        onConfirm={confirmarFluxoDoArrasto}
+        cardName={fluxoDoArrasto?.card.nome ?? ''}
+        textos={{
+          titulo: 'Motivo da Inviabilização',
+          descricao: (nome) => `Descreva por que o card "${nome}" está sendo movido para "Inviabilizado".`,
+          placeholder: 'Descreva o motivo da inviabilização...',
+          obrigatorio: 'O motivo da inviabilização é obrigatório.',
+          erroAoSalvar: 'Erro ao inviabilizar o card. Tente novamente.',
+        }}
+      />
+      <ConclusaoModal
+        isOpen={fluxoDoArrasto?.tipo === 'concluir'}
+        onClose={() => setFluxoDoArrasto(null)}
+        onConfirm={() => void confirmarFluxoDoArrasto()}
+        card={fluxoDoArrasto?.tipo === 'concluir' ? fluxoDoArrasto.card : undefined}
+        cardName={fluxoDoArrasto?.card.nome}
+      />
+
       <Dialog open={alertDialogOpen} onOpenChange={setAlertDialogOpen}>
         <DialogContent onClose={() => {
           setAlertDialogOpen(false);

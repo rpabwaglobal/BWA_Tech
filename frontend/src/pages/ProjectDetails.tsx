@@ -1262,6 +1262,10 @@ export default function ProjectDetails() {
   const [cardSearchQuery, setCardSearchQuery] = useState<string>('');
   // Projeto aberto (RF9): filtros de sprint e de status, exportação e log do projeto.
   const [cardSprintFilter, setCardSprintFilter] = useState<string>('');
+  // O filtro nasce na sprint ATUAL do projeto, uma vez por projeto aberto. `loadData`
+  // roda de novo depois de cada ação (mover, editar, apagar), e reaplicar o padrão ali
+  // desfaria a escolha de quem limpou o filtro para ver todas as sprints.
+  const filtroInicialDoProjetoRef = useRef<string | null>(null);
   const [cardStatusFilter, setCardStatusFilter] = useState<string>('');
   const [logDoProjetoAberto, setLogDoProjetoAberto] = useState(false);
 
@@ -1294,6 +1298,10 @@ export default function ProjectDetails() {
       ]);
       setProject(projectData);
       setCards(cardsData);
+      if (filtroInicialDoProjetoRef.current !== id) {
+        filtroInicialDoProjetoRef.current = id;
+        setCardSprintFilter(projectData.sprint ? String(projectData.sprint) : '');
+      }
       setUsers(usersData);
 
       // Carregar etapas configuradas para este projeto.
@@ -3361,7 +3369,7 @@ export default function ProjectDetails() {
           </div>
         )}
 
-        {/* Sprint do card: o projeto mostra todas desde o início (RF9). */}
+        {/* Sprint do card: o padrão é a sprint atual do projeto; o X mostra todas (RF9). */}
         <div className="flex-1 lg:flex-initial lg:w-[200px]">
           <span className="text-xs text-[var(--color-muted-foreground)] mb-[4px] block">
             Sprint

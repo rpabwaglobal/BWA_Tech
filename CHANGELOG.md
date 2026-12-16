@@ -100,6 +100,17 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 5.2.0
+
+Data: 16/12/2026 · migração de banco: **não**
+
+**O que mudou para quem usa**
+
+- **Prioridades voltou a abrir.** A página dava erro 500 sempre que alguém tinha card em andamento (o que aparecia como a lista vazia, mesmo com 15 cards em desenvolvimento), e antes disso já levava mais de 1 minuto para carregar. Os dois defeitos eram do servidor. A carga dos cards agora é feita de uma vez, e o projeto de cada card é calculado uma vez por requisição em vez de uma por card.
+- **Ao abrir um projeto pela Sprint, o filtro de Sprint já vem na sprint atual do projeto.** Antes vinha em "Todas as sprints" e o quadro mostrava os cards de todas. O X do filtro continua levando a todas, e a escolha de quem limpou o filtro não é desfeita quando a tela recarrega depois de mover ou editar um card.
+- **Dá para arrastar cards na visão "Por status" da Sprint.** Antes ela só mostrava as colunas. As regras são as do quadro do projeto: o card só vai para etapas que o projeto dele tem (senão aparece um aviso dizendo qual falta); Parado por Pendências e Inviabilizado pedem o motivo; Finalizado pede confirmação e é barrado se houver pedido de data pendente; etapa que exige dados não aceita o card sem eles, e o aviso lista o que falta. Card finalizado, inviabilizado, de sprint finalizada ou retrato de sprint anterior não arrasta.
+- **Atenção:** nessa visão, o card com dado faltando não abre sozinho para edição, como no quadro do projeto: o aviso pede para abri-lo.
+
 ## 5.1.0
 
 Data: 15/12/2026 · migração de banco: **não**

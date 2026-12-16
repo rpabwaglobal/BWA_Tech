@@ -283,6 +283,27 @@ def _rotulo_do_dia(dia):
     return '%s, %02d/%02d' % (_DIAS_DA_SEMANA[dia.weekday()], dia.day, dia.month)
 
 
+def _com_carga_do_card_serializer(queryset):
+    """Carrega de uma vez o que `CardSerializer` toca em cada card.
+
+    Sem isto, a página de Prioridades serializava cada card com uma rajada de
+    consultas (`events.count()`, `score`, `criado_por`, e o `projeto_detail`
+    inteiro: setor, gerente, desenvolvedor, sprints do projeto...). Com centenas
+    de cards em andamento, passava de um minuto. É a mesma carga que a lista de
+    cards faz em `CardViewSet.get_queryset`; ao mudar o que o serializer lê,
+    mude aqui junto.
+    """
+    return queryset.select_related(
+        'projeto', 'sprint', 'projeto__setor',
+        'projeto__gerente_atribuido', 'projeto__desenvolvedor',
+        'projeto__arquivado_por', 'projeto__dono', 'projeto__segundo_dono',
+        'criado_por', 'responsavel', 'score', 'setor',
+    ).prefetch_related(
+        'projeto__setores_compartilhados', 'setores_compartilhados',
+        'projeto__sprints_do_projeto__sprint',
+    ).annotate(events_count=Count('events'))
+
+
 def _usuarios_que_executam(queryset=None):
     """Quem aparece como LINHA nas telas de "quem está sem card".
 
@@ -2179,10 +2200,8 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 sprint__fechamento_em__date__gte=hoje,
             ).exclude(responsavel__isnull=True).exclude(
                 responsavel_id__in=supervisao_ids
-            ).select_related('responsavel', 'projeto'), request.user)  # fail-open enquanto flag OFF
-
-            # Debug (sem PII em logs; ativável via logger.debug com handler dedicado)
-            logger.debug("[Priorities] DIA cards=%d", cards_em_desenvolvimento.count())
+            ), request.user)  # fail-open enquanto flag OFF
+            cards_em_desenvolvimento = _com_carga_do_card_serializer(cards_em_desenvolvimento)
 
         else:
             # Prioridades da semana: cards que vencem até o final da semana (7 dias)
@@ -2195,6 +2214,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 Q(data_fim__gte=hoje, data_fim__lte=fim_semana) |
                 Q(status='finalizado', updated_at__date__gte=hoje, updated_at__date__lte=fim_semana)
             ), request.user)  # fail-open enquanto flag OFF
+            cards_em_desenvolvimento = _com_carga_do_card_serializer(cards_em_desenvolvimento)
         
         # Agrupar cards por responsável
         cards_por_usuario = {}
@@ -2248,7 +2268,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # Ordenar: primeiro usuários com cards (por prioridade), depois sem cards
         result.sort(key=lambda x: (
             0 if x['cards'] else 1,  # Com cards primeiro
-            prioridade_order.get(x['cards'][0]['prioridade'], 99) if x['cards'] else 99
+            PRIORIDADE_PESO.get(x['cards'][0]['prioridade'], 99) if x['cards'] else 99
         ))
         
         return Response(result)
@@ -2972,6 +2992,14 @@ class WeeklyPriorityViewSet(viewsets.ModelViewSet):
             priorities_por_usuario.setdefault(user_id, []).append(priority)
             priority_by_card_id[priority.card_id] = priority
 
+        # Os cards das prioridades vêm daqui, com a carga completa do serializer:
+        # `priority.card` só trazia `projeto`, e cada card custava dezenas de
+        # consultas.
+        cards_das_prioridades = {
+            c.pk: c for c in _com_carga_do_card_serializer(
+                Card.objects.filter(pk__in=[p.card_id for p in priorities]))
+        }
+
         cards_fechados = scope_cards(Card.objects.filter(
             responsavel__in=usuarios_ativos,
             status=CardStatus.FINALIZADO,
@@ -2979,7 +3007,8 @@ class WeeklyPriorityViewSet(viewsets.ModelViewSet):
         ).filter(
             Q(finalizado_em__gte=limite_fechados)
             | Q(finalizado_em__isnull=True, updated_at__gte=limite_fechados)
-        ).select_related('projeto', 'responsavel'), request.user)  # fail-open enquanto flag OFF
+        ), request.user)  # fail-open enquanto flag OFF
+        cards_fechados = _com_carga_do_card_serializer(cards_fechados)
 
         fechados_por_usuario: dict[int, list] = {}
         for card in cards_fechados:
@@ -3007,7 +3036,7 @@ class WeeklyPriorityViewSet(viewsets.ModelViewSet):
             cards_by_id: dict[int, dict] = {}
             for priority in user_priorities:
                 cards_by_id[priority.card_id] = serialize_card_with_priority(
-                    priority.card, priority
+                    cards_das_prioridades.get(priority.card_id, priority.card), priority
                 )
 
             for card in fechados_por_usuario.get(user_id, []):

@@ -50,7 +50,7 @@ O que você vê depende das suas **permissões**, não do nome do seu cargo. Car
 | **Quadro da sprint** | O trabalho do ciclo, com os **projetos como colunas**. Em **Gerenciar Projetos** se vê quem existia em cada sprint, se arquiva e desarquiva; em **Aprovações** se decidem demandas, datas e reaberturas *(dez/2026, ainda não lançado)* |
 | **Capacidade** | Calendário de cada dev por dia útil, com "Livre em", as abas Backlog, Suporte, Cards dos devs e 3ª sprint, e o botão **Encaixar card** (três modos, sugestões e arrastar) *(dez/2026, ainda não lançado)* |
 | **Cards** | Todos os cards numa tabela, com filtro por campo, ordenação, paginação e exportação em Excel e CSV; ao abrir um card, o log de mudanças (para quem pode vê-lo) e a reclassificação dos encerrados *(dez/2026, ainda não lançado)* |
-| **Projeto aberto** | Todos os cards do projeto, de todas as sprints, com filtro de sprint e status, exportação, Dono e Segundo dono e o log do projeto. Alcança-se pela coluna do projeto na Sprint *(dez/2026, ainda não lançado; a tela de Projetos deixou de existir)* |
+| **Projeto aberto** | Os cards do projeto, com o filtro de sprint já na sprint atual (o X mostra todas as sprints) e filtro de status, exportação, Dono e Segundo dono e o log do projeto. Alcança-se pela coluna do projeto na Sprint *(dez/2026, ainda não lançado; a tela de Projetos deixou de existir)* |
 | **Quadro do projeto** | Os cards do projeto, com as **etapas como colunas**, arrastáveis |
 | **Prioridades** | O que é prioridade da semana e do dia; o **Daily Mode** conduz a reunião |
 | **Meus Afazeres** | Suas anotações e os cards que você fixou |

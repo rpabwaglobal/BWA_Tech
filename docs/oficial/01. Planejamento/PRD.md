@@ -31,7 +31,7 @@ Dois objetivos secundários vieram junto e moldaram o produto:
 - **Sprints**: ciclo com data de início e fechamento, uma em andamento por setor, fechamento automático por data.
 - **Projetos**: agrupadores dentro da sprint, com etapas de kanban configuráveis por projeto.
 - **Cards**: a unidade de trabalho — status, prioridade, responsável, datas, complexidade, links, anexos, comentários e histórico completo.
-- **Quadros kanban**: o da sprint (colunas = projetos) e o do projeto (colunas = etapas, com arrastar e soltar).
+- **Quadros kanban**: o da sprint (colunas = projetos, ou colunas = status na visão **Por status**) e o do projeto (colunas = etapas). Os dois aceitam arrastar e soltar entre etapas; na visão Por status o card só vai para etapas que o projeto dele tem, e as regras de motivo, conclusão e dados obrigatórios são as do quadro do projeto.
 - **Prioridades**: da semana (definidas por quem supervisiona) e do dia (derivadas do que está em andamento), com o **Daily Mode** para conduzir a reunião diária uma pessoa por vez.
 - **Suporte**: quadro dos chamados que vêm do portal externo, com timeline e registro de resolução.
 - **Feedback pós-entrega**: link público anônimo, enviado 30 dias depois da entrega, com formulário de múltiplas seções.
@@ -168,7 +168,7 @@ Na tela da sprint, as colunas vão do projeto com mais cards naquela sprint para
 
 **Demandas recebidas.** A tela de Projetos saiu do menu (a rota antiga leva à Sprint). O **+ Card** tem o status *Demandas recebidas*, que abre o formulário da demanda; em **Minhas demandas** (Atalhos Rápidos, para todos) o autor edita ou retira a demanda que ainda não foi avaliada. Só o autor mexe na própria demanda; quem avalia usa Aprovações.
 
-**Projeto aberto.** Mostra os cards de todas as sprints, com filtro de **Sprint** e de **Status**, exportação dos cards filtrados em Excel ou CSV, o **Dono** e o **Segundo dono** no topo ("Sem dono" quando não há) e o **Log do projeto**, em Opções. O log registra criação, edição de nome, descrição, gerente, desenvolvedor e data de entrega, arquivamento, desarquivamento, troca de Dono e Segundo dono, e cada card criado no projeto; vale para o projeto inteiro, em todas as sprints, e não se edita nem se apaga. O que aconteceu antes de a v5.0.0 existir não está no log. O log do card é a timeline que já abre com o card.
+**Projeto aberto.** Abre com o filtro de **Sprint** na sprint atual do projeto (o X do filtro mostra os cards de todas as sprints; a escolha vale até sair do projeto) e tem também filtro de **Status**, exportação dos cards filtrados em Excel ou CSV, o **Dono** e o **Segundo dono** no topo ("Sem dono" quando não há) e o **Log do projeto**, em Opções. O log registra criação, edição de nome, descrição, gerente, desenvolvedor e data de entrega, arquivamento, desarquivamento, troca de Dono e Segundo dono, e cada card criado no projeto; vale para o projeto inteiro, em todas as sprints, e não se edita nem se apaga. O que aconteceu antes de a v5.0.0 existir não está no log. O log do card é a timeline que já abre com o card.
 
 **Arquivar um projeto hoje não muda o passado:** as sprints encerradas continuam contando e listando o que ele fez nelas. **Emprestar uma sprint a outro setor** mostra os cards daquela sprint, não os das outras do mesmo projeto.
 

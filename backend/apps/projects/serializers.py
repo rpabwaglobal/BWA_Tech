@@ -735,8 +735,29 @@ class CardPinSerializer(serializers.ModelSerializer):
         return pin
 
 
+class ProjectDetailDoCardSerializer(ProjectSerializer):
+    """`projeto_detail` do card: o projeto é serializado UMA vez por serializer.
+
+    Numa lista, centenas de cards apontam para poucos projetos, e o
+    `ProjectSerializer` custa consultas por chamada (contagem de cards, sprint,
+    setores). Sem isto a página de Prioridades levava mais de um minuto. O
+    serializer vive uma requisição, então o cache não envelhece (mesmo critério
+    de `DatasPendentesMixin`). Devolve CÓPIA: `CardSerializer.to_representation`
+    escreve `sprint` e `sprint_detail` no dicionário, e isso não pode vazar para
+    os demais cards do mesmo projeto.
+    """
+
+    def to_representation(self, obj):
+        if not hasattr(self, '_por_projeto'):
+            self._por_projeto = {}
+        chave = (obj.pk, getattr(obj, 'sprint_vista', None))
+        if chave not in self._por_projeto:
+            self._por_projeto[chave] = super().to_representation(obj)
+        return dict(self._por_projeto[chave])
+
+
 class CardSerializer(DatasPendentesMixin, DevTimeFormattedMixin, serializers.ModelSerializer):
-    projeto_detail = ProjectSerializer(source='projeto', read_only=True)
+    projeto_detail = ProjectDetailDoCardSerializer(source='projeto', read_only=True)
     # `setor` é espelho do projeto e `setores_compartilhados` só muda pelo
     # endpoint `cards/<id>/compartilhar/` (que exige manage_setor_sharing) —
     # por isso ambos são read-only aqui, e não repetimos o gate de permissão.
