@@ -100,6 +100,18 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 5.2.2
+
+Data: 16/12/2026 · migração de banco: **não**
+
+**O que mudou para quem usa**
+
+- **Abrir um projeto pela Sprint deixa de levar ~10 segundos.** O quadro baixava todos os cards do projeto (o de Inteligência Artificial passa de 1.000), página por página, uma esperando a outra, para só depois esconder no navegador o que não era da sprint escolhida. Agora o servidor já entrega só a sprint do filtro, e as páginas que sobram vêm em paralelo. Trocar o filtro de Sprint busca de novo, e o quadro fica esmaecido até a resposta chegar.
+- **"Todas as sprints" mostra cada card uma vez só, na última versão dele.** Antes do card passar a ser movido na virada, cada sprint ganhava uma cópia nova; essas cópias antigas continuavam na lista ao lado da versão atual (205 dos 899 cards do projeto de IA). O card que saiu do projeto aparece uma vez, no retrato mais recente dele ali.
+- **Filtrando por uma sprint, o card aparece como ficou nela.** É a versão final dele naquela sprint (a cópia ou o retrato daquela sprint, ou o card vivo se ele ainda está lá), e é por ela que o selo "Atrasado" é julgado.
+- **A lista do filtro de Sprint traz só as sprints em que o projeto trabalhou**, mais a de qualquer card que ele tenha.
+- **Limitação:** a cópia antiga que ficou aberta numa sprint encerrada continua sendo julgada pela data de hoje, e por isso pode aparecer "Atrasado" para sempre.
+
 ## 5.2.1
 
 Data: 16/12/2026 · migração de banco: **não**

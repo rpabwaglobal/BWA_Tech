@@ -36,6 +36,32 @@ export function sprintsDosCards(cards: Card[]): { id: string; nome: string }[] {
     .sort((a, b) => Number(b.id) - Number(a.id));
 }
 
+/**
+ * As sprints do filtro "Sprint" do projeto aberto.
+ *
+ * Vêm das sprints em que o PROJETO existiu (`project.sprints`), e não só das dos cards
+ * carregados: a tela baixa uma sprint por vez, e se as opções saíssem dos cards, depois de
+ * abrir na sprint atual ela seria a única opção e não haveria como pedir as outras.
+ * Os cards carregados entram como reforço (nome de sprint que a lista geral não traz).
+ */
+export function opcoesDeSprint(
+  idsDoProjeto: Array<string | number> | undefined,
+  sprints: Array<{ id: string | number; nome: string }>,
+  cards: Card[],
+): { id: string; nome: string }[] {
+  const nomes = new Map(sprints.map((sp) => [String(sp.id), sp.nome]));
+  const opcoes = new Map<string, string>();
+  for (const id of idsDoProjeto ?? []) {
+    opcoes.set(String(id), nomes.get(String(id)) ?? `Sprint ${id}`);
+  }
+  for (const sp of sprintsDosCards(cards)) {
+    if (!opcoes.has(sp.id) || opcoes.get(sp.id) === `Sprint ${sp.id}`) opcoes.set(sp.id, sp.nome);
+  }
+  return [...opcoes.entries()]
+    .map(([id, nome]) => ({ id, nome }))
+    .sort((a, b) => Number(b.id) - Number(a.id));
+}
+
 export type FiltrosDoProjeto = { sprint?: string; status?: string };
 
 /** Vazio em um filtro é "todos". */

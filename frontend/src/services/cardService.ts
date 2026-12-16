@@ -390,59 +390,38 @@ export const cardService = {
 
   async getByProject(
     projectId: string,
-    options?: { includeSuggestions?: boolean; incluirPassagens?: boolean },
+    options?: { includeSuggestions?: boolean; incluirPassagens?: boolean; sprint?: string },
   ): Promise<Card[]> {
     const includeSuggestions = !!options?.includeSuggestions;
-    const allCards: Card[] = [];
-    // `page_size` alto de propósito: o quadro precisa de TODOS os cards para
-    // desenhar as colunas, e o laço abaixo busca as páginas em SEQUÊNCIA — uma
-    // esperando a outra. Com a página padrão de 20, um projeto de 56 cards
-    // custava três idas ao servidor. O backend limita em 200 (ver
-    // config/paginacao.py), então o laço continua aqui para o caso raro de
-    // passar disso.
-    let nextUrl: string | null = `/cards/?projeto=${projectId}&page_size=200`;
+    // `page_size` alto de propósito: o quadro precisa de TODOS os cards para desenhar as
+    // colunas. O backend limita em 200 (ver config/paginacao.py).
+    let base = `/cards/?projeto=${projectId}&page_size=200`;
     // Sprint fechada: o quadro mostra também quem passou por ela e seguiu (RF9).
-    if (options?.incluirPassagens) nextUrl += '&incluir_passagens=1';
-    
-    // Fazer requisições paginadas até obter todos os cards do projeto
-    while (nextUrl) {
-      const response = await api.get<PaginatedResponse<Card> | Card[]>(nextUrl);
-      
-      if (Array.isArray(response.data)) {
-        // Se não for paginado, retornar diretamente (respeitando filtro de sugestões)
-        return filterSuggestionCards(response.data, includeSuggestions);
-      }
-      
-      // Se for paginado, adicionar os resultados e verificar se há próxima página
-      const paginatedData = response.data as PaginatedResponse<Card>;
-      allCards.push(...(paginatedData.results || []));
-      
-      // Se houver próxima página, extrair o caminho da URL
-      if (paginatedData.next) {
-        try {
-          const url = new URL(paginatedData.next);
-          let path = url.pathname + url.search;
-          // Remover /api/ do início se estiver presente (já está no baseURL)
-          if (path.startsWith('/api/')) {
-            path = path.substring(4); // Remove '/api'
-          }
-          nextUrl = path;
-        } catch {
-          // Se não for uma URL válida, tentar usar diretamente
-          let path = paginatedData.next.startsWith('/') 
-            ? paginatedData.next 
-            : paginatedData.next.replace(/^https?:\/\/[^/]+/, '');
-          // Remover /api/ do início se estiver presente
-          if (path.startsWith('/api/')) {
-            path = path.substring(4); // Remove '/api'
-          }
-          nextUrl = path;
-        }
-      } else {
-        nextUrl = null;
-      }
+    if (options?.incluirPassagens) base += '&incluir_passagens=1';
+    // Uma sprint só: o projeto acumula os cards de todas elas (o de IA passou de 900), e
+    // baixar tudo para mostrar uma era o que levava ~10 s para abrir o projeto.
+    if (options?.sprint) base += `&sprint=${encodeURIComponent(options.sprint)}`;
+
+    const primeira = await api.get<PaginatedResponse<Card> | Card[]>(base);
+    if (Array.isArray(primeira.data)) {
+      return filterSuggestionCards(primeira.data, includeSuggestions);
     }
-    
+    const pagina1 = primeira.data as PaginatedResponse<Card>;
+    const allCards: Card[] = [...(pagina1.results || [])];
+
+    // As demais páginas vão JUNTAS. O total vem na primeira resposta, então não há por que
+    // esperar uma para pedir a seguinte: cinco páginas em fila eram cinco idas e voltas.
+    // Os retratos (RF9) vêm só na última página, e cada pedido é independente.
+    const tamanho = pagina1.results?.length ?? 0;
+    if (pagina1.next && tamanho > 0) {
+      const paginas = Math.ceil(pagina1.count / tamanho);
+      const restantes = await Promise.all(
+        Array.from({ length: Math.max(paginas - 1, 0) }, (_, k) =>
+          api.get<PaginatedResponse<Card>>(`${base}&page=${k + 2}`)),
+      );
+      for (const r of restantes) allCards.push(...(r.data.results || []));
+    }
+
     return filterSuggestionCards(allCards, includeSuggestions);
   },
 

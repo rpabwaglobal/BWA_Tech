@@ -28,6 +28,7 @@ from .models import (
     CardMudanca,
     PRIORIDADE_PESO,
     Sprint,
+    CardSprintHistorico,
     Project,
     KanbanStage,
     ProjectKanbanStageConfig,
@@ -1655,12 +1656,30 @@ class KanbanStageViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 
+def _so_o_ultimo_retrato_de_cada_card(retratos):
+    """Em "Todas as sprints", um card aparece UMA vez: o retrato mais recente dele.
+
+    O card que saiu do projeto deixa um retrato por sprint em que trabalhou aqui;
+    listar todos mostraria o mesmo card repetido. Com `?sprint=` não se chama isto:
+    ali cada card tem no máximo um retrato.
+    """
+    inicio = dict(Sprint.objects.filter(pk__in={c.sprint_id for c in retratos})
+                  .values_list('pk', 'data_inicio'))
+    ultimo = {}
+    for c in retratos:
+        atual = ultimo.get(c.pk)
+        if atual is None or (inicio.get(c.sprint_id), c.sprint_id) > (inicio.get(atual.sprint_id), atual.sprint_id):
+            ultimo[c.pk] = c
+    return list(ultimo.values())
+
+
 class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
     queryset = Card.objects.all()
     serializer_class = CardSerializer
     permission_classes = [IsAuthenticated, PodeVerConteudo, NaoVisitanteEscreve]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
-    filterset_fields = ['projeto', 'responsavel', 'status', 'prioridade', 'area', 'tipo']
+    # `sprint`: o projeto aberto pede UMA sprint por vez (ver tests_cards_por_sprint).
+    filterset_fields = ['projeto', 'responsavel', 'status', 'prioridade', 'area', 'tipo', 'sprint']
     search_fields = ['nome', 'descricao']
     ordering_fields = ['created_at', 'prioridade', 'data_inicio', 'data_fim']
     ordering = ['-created_at']
@@ -1718,10 +1737,18 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # Só na última página, para não repetir a cada uma.
         if isinstance(response.data, dict) and response.data.get('next') is None:
             # Só quem está noutro projeto: o que continua neste já aparece ao vivo.
+            # Com `?sprint=`, só os retratos DESSA sprint: o filtro vale para os dois tipos
+            # de linha, senão os retratos de todas as sprints vazariam para a lista.
+            sprint = request.query_params.get('sprint', '')
+            filtro = {'projeto_id': int(projeto)}
+            if sprint.isdigit():
+                filtro['sprint_id'] = int(sprint)
             retratos = [
-                c for c in cards_que_seguiram(self.get_queryset(), projeto_id=int(projeto))
+                c for c in cards_que_seguiram(self.get_queryset(), **filtro)
                 if c.projeto_atual_id != int(projeto)
             ]
+            if not sprint.isdigit():
+                retratos = _so_o_ultimo_retrato_de_cada_card(retratos)
             response.data['results'] = [
                 *response.data['results'], *self.get_serializer(retratos, many=True).data,
             ]
@@ -1764,6 +1791,16 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         responsavel_id = self.request.query_params.get('responsavel', None)
         if responsavel_id:
             queryset = queryset.filter(responsavel_id=responsavel_id)
+        # Quadro de um projeto em "Todas as sprints": cada card UMA vez, na última versão.
+        # Antes da virada por movimento (RF9), cada sprint ganhava uma linha nova; as
+        # cópias antigas seguem existindo, ligadas à versão atual só pela foto
+        # (`card_origem_pk` = a cópia, `card_id` = a versão atual). Com `?sprint=` elas
+        # ficam: ali a cópia É a versão final do card naquela sprint.
+        if (self.action == 'list' and is_specific_project
+                and self.request.query_params.get('incluir_passagens')
+                and not self.request.query_params.get('sprint')):
+            queryset = queryset.exclude(pk__in=CardSprintHistorico.objects.exclude(
+                card_id=F('card_origem_pk')).values('card_origem_pk'))
         return scope_cards(queryset, self.request.user)  # fail-open enquanto flag OFF
     
     def perform_create(self, serializer):

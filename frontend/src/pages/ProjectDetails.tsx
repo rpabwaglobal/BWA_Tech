@@ -67,7 +67,7 @@ import {
 } from '@/services/cardService';
 import { LogDoProjetoDialog } from '@/components/LogDoProjetoDialog';
 import {
-  CABECALHO_DA_EXPORTACAO, chaveDoCard, filtrarPorSprintEStatus, linhasDaExportacao, sprintsDosCards,
+  CABECALHO_DA_EXPORTACAO, chaveDoCard, filtrarPorSprintEStatus, linhasDaExportacao, opcoesDeSprint,
 } from '@/lib/projetoAberto';
 import { exportCardsToCSV, exportCardsToXLSX } from '@/lib/exportCards';
 import { CamposNovosCard } from '@/components/CamposNovosCard';
@@ -996,6 +996,12 @@ export default function ProjectDetails() {
    * um card recém-arrastado pisque de volta para a coluna antiga.
    */
   const refetchAgendadoRef = useRef<number | null>(null);
+  // A sprint pedida ao servidor (o projeto baixa UMA por vez; ver `loadData`). Ref, e não o
+  // estado, porque o refetch do tempo real e o `loadData` rodam em closures antigas.
+  const cardSprintFilterRef = useRef('');
+  // Qual filtro a lista na tela representa: o efeito do filtro só refaz o pedido quando muda.
+  const filtroCarregadoRef = useRef<string | null>(null);
+  const pedidoDeCardsRef = useRef(0);
   const handleKanbanChangedRealtime = useCallback(() => {
     if (!id) return;
     if (refetchAgendadoRef.current !== null) {
@@ -1004,7 +1010,7 @@ export default function ProjectDetails() {
     refetchAgendadoRef.current = window.setTimeout(() => {
       refetchAgendadoRef.current = null;
       void cardService
-        .getByProject(id, { incluirPassagens: true })
+        .getByProject(id, { incluirPassagens: true, sprint: cardSprintFilterRef.current || undefined })
         .then((frescos) => setCards(frescos))
         .catch(() => {
           // Silêncio proposital: a lista que está na tela continua válida, e um
@@ -1267,6 +1273,28 @@ export default function ProjectDetails() {
   // roda de novo depois de cada ação (mover, editar, apagar), e reaplicar o padrão ali
   // desfaria a escolha de quem limpou o filtro para ver todas as sprints.
   const filtroInicialDoProjetoRef = useRef<string | null>(null);
+  // Todas as sprints do sistema, só para dar NOME às opções do filtro (ver `opcoesDeSprint`).
+  const [sprintsDoSistema, setSprintsDoSistema] = useState<Sprint[]>([]);
+  const [carregandoCards, setCarregandoCards] = useState(false);
+
+  // Trocar a sprint do filtro pede outra lista ao servidor (o projeto não baixa as demais).
+  useEffect(() => {
+    cardSprintFilterRef.current = cardSprintFilter;
+    if (!id || filtroInicialDoProjetoRef.current !== id) return;
+    if (filtroCarregadoRef.current === cardSprintFilter) return;
+    filtroCarregadoRef.current = cardSprintFilter;
+    const pedido = ++pedidoDeCardsRef.current;
+    setCarregandoCards(true);
+    cardService
+      .getByProject(id, { incluirPassagens: true, sprint: cardSprintFilter || undefined })
+      .then((novos) => {
+        if (pedido === pedidoDeCardsRef.current) setCards(novos);
+      })
+      .catch((error) => console.error('Erro ao carregar os cards da sprint:', error))
+      .finally(() => {
+        if (pedido === pedidoDeCardsRef.current) setCarregandoCards(false);
+      });
+  }, [cardSprintFilter, id]);
   const [cardStatusFilter, setCardStatusFilter] = useState<string>('');
   const [logDoProjetoAberto, setLogDoProjetoAberto] = useState(false);
 
@@ -1291,19 +1319,36 @@ export default function ProjectDetails() {
   const loadData = async () => {
     if (!id) return;
     try {
-      const [projectData, cardsData, usersData, kanbanConfigData] = await Promise.all([
-        projectService.getById(id),
-        cardService.getByProject(id, { incluirPassagens: true }),
-        userService.getAll(),
-        projectService.getKanbanConfig(id).catch(() => null),
-      ]);
-      setProject(projectData);
-      setCards(cardsData);
+      // Os pedidos que não dependem do projeto saem já, junto com ele. Os cards esperam o
+      // projeto, porque o padrão é a sprint ATUAL DELE e é isso que se pede ao servidor.
+      const usersPromise = userService.getAll();
+      const kanbanPromise = projectService.getKanbanConfig(id).catch(() => null);
+      const sprintsPromise = sprintService.getAll().catch(() => [] as Sprint[]);
+      // Se o `await` do projeto falhar, estes dois ficariam sem ninguém olhando.
+      void usersPromise.catch(() => undefined);
+
+      const projectData = await projectService.getById(id);
       if (filtroInicialDoProjetoRef.current !== id) {
         filtroInicialDoProjetoRef.current = id;
-        setCardSprintFilter(projectData.sprint ? String(projectData.sprint) : '');
+        const inicial = projectData.sprint ? String(projectData.sprint) : '';
+        cardSprintFilterRef.current = inicial;
+        setCardSprintFilter(inicial);
       }
+      const filtro = cardSprintFilterRef.current;
+      filtroCarregadoRef.current = filtro;
+      const pedido = ++pedidoDeCardsRef.current;
+
+      const [cardsData, usersData, kanbanConfigData, todasAsSprints] = await Promise.all([
+        cardService.getByProject(id, { incluirPassagens: true, sprint: filtro || undefined }),
+        usersPromise,
+        kanbanPromise,
+        sprintsPromise,
+      ]);
+      setProject(projectData);
+      // Se o filtro mudou durante a espera, quem pediu por último é quem vale.
+      if (pedido === pedidoDeCardsRef.current) setCards(cardsData);
       setUsers(usersData);
+      setSprintsDoSistema(todasAsSprints);
 
       // Carregar etapas configuradas para este projeto.
       // É AQUI que o recorte das colunas acontece, e ele vem inteiro do backend:
@@ -2793,7 +2838,9 @@ export default function ProjectDetails() {
       // Nessa situação, reconciliamos a lista para evitar duplicidade por novo clique.
       if (!editingCard && id) {
         try {
-          const refreshedCards = await cardService.getByProject(id, { incluirPassagens: true });
+          const refreshedCards = await cardService.getByProject(id, {
+            incluirPassagens: true, sprint: cardSprintFilterRef.current || undefined,
+          });
           if (refreshedCards.length > previousCardsCount) {
             setCards(refreshedCards);
             closeCardDialog();
@@ -3376,7 +3423,7 @@ export default function ProjectDetails() {
             Sprint
           </span>
           <FilterSelect
-            options={sprintsDosCards(cards).map((s) => ({ value: s.id, label: s.nome }))}
+            options={opcoesDeSprint(project?.sprints, sprintsDoSistema, cards).map((s) => ({ value: s.id, label: s.nome }))}
             value={cardSprintFilter}
             onChange={setCardSprintFilter}
             placeholder="Todas as sprints"
@@ -3435,7 +3482,7 @@ export default function ProjectDetails() {
       />
 
       {/* Kanban Board */}
-      <div className="flex-1 min-h-0 flex flex-col">
+      <div className={cn('flex-1 min-h-0 flex flex-col transition-opacity', carregandoCards && 'opacity-50 pointer-events-none')}>
         <DndContext
           sensors={sensors}
           collisionDetection={pointerWithin}

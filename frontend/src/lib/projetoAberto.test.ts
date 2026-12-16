@@ -5,6 +5,7 @@ import {
   chaveDoCard,
   filtrarPorSprintEStatus,
   linhasDaExportacao,
+  opcoesDeSprint,
   sprintDoCard,
   sprintsDosCards,
 } from './projetoAberto';
@@ -17,6 +18,22 @@ const card = (id: string, status: string, sprint?: number, extra: Partial<Card> 
     },
     ...extra,
   }) as unknown as Card;
+
+describe('opcoesDeSprint', () => {
+  const sprints = [{ id: '15', nome: 'Sprint 15.26' }, { id: '14', nome: 'Sprint 14.26' }, { id: '9', nome: 'Sprint 9.26' }];
+  it('lista as sprints do projeto mesmo sem nenhum card delas carregado', () => {
+    // Só a sprint atual foi baixada, mas o filtro tem de oferecer as outras.
+    const so15 = [card('1', 'a_desenvolver', 15)];
+    expect(opcoesDeSprint([15, '14', 9], sprints, so15).map((o) => o.nome))
+      .toEqual(['Sprint 15.26', 'Sprint 14.26', 'Sprint 9.26']);
+  });
+  it('não oferece sprint em que o projeto não existiu', () => {
+    expect(opcoesDeSprint(['15'], sprints, []).map((o) => o.id)).toEqual(['15']);
+  });
+  it('sprint fora da lista geral ganha um nome provisório em vez de sumir', () => {
+    expect(opcoesDeSprint(['99'], sprints, [])).toEqual([{ id: '99', nome: 'Sprint 99' }]);
+  });
+});
 
 describe('chaveDoCard', () => {
   it('o card vivo usa o id; cada retrato do mesmo card tem chave própria', () => {

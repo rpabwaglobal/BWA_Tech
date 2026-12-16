@@ -206,6 +206,8 @@ Apagar uma sprint apaga os cards dela; o projeto volta para a sprint anterior em
 
 A lista `GET /api/cards/?projeto=<id>` só inclui esses retratos com `incluir_passagens=1`: quem lista cards para trabalhar neles não pode receber um retrato como se fosse o card. Eles vêm com `seguiu_para` e `projeto_atual`.
 
+Com `incluir_passagens=1` a lista é o quadro de UM projeto, e vale: **sem `?sprint=`**, cada card sai uma vez, na última versão. As cópias da era anterior à virada por movimento (linha própria por sprint, ligada à versão atual só por `CardSprintHistorico.card_origem_pk`) são excluídas, e o card que mudou de projeto sai com o retrato mais recente dele ali. **Com `?sprint=<id>`**, o filtro vale para as linhas vivas e para os retratos, e a cópia antiga fica: naquela sprint ela É a versão final. Sem `incluir_passagens` nada disso se aplica, e a listagem de trabalho (Meus Afazeres, quadros) enxerga todas as linhas. O front busca a primeira página e as demais em paralelo.
+
 ### Rotas novas *(dez/2026, não lançadas)*
 
 - `GET /api/portal/solicitantes/` e `GET /api/portal/contatos/?q=&limite=&deslocamento=` — as listas do Portal para os campos Solicitante e Contato (ver §8). Contato é paginado por `deslocamento` (20 por vez), e a busca é feita localmente, sem acento e por todas as palavras digitadas.
