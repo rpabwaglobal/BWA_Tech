@@ -144,7 +144,7 @@ Data: 15/12/2026 · migração de banco: **sim** (`projects.0084`, tabela nova d
 - **Gerenciar usuários, aberto pela tela Pessoas, ganhou o botão "Voltar para Pessoas"**: antes era preciso clicar em Pessoas no menu de novo. Quem entra em Configurações pelo menu lateral não vê o botão, porque não veio de lugar nenhum.
 - **Voltar também na Sprint**: o projeto aberto por **Gerenciar Projetos** ganhou "Voltar para Gerenciar Projetos", que leva à Sprint com a lista já aberta, e **Gerenciar Sprints** ganhou "Voltar para Sprint". Os botões só aparecem quando a pessoa chegou por esses caminhos; o botão de seta do projeto, aberto de outro lugar, continua voltando um passo no histórico.
 - A aprovação da data **avisa quando a nova data de fim passa do Prazo para o Solicitante**, e mostra esse prazo ao lado do pedido.
-- Comando `avisar_datas_travadas --quando <dia>` (ensaio por padrão; `--executar` envia) para avisar, antes de publicar, quem tem card aberto com data salva.
+- Comando `avisar_datas_travadas --quando <dia>` (ensaio por padrão; `--executar` envia) para avisar, logo depois de publicar (o comando só existe na versão nova), quem tem card aberto com data salva.
 - **Projeto aberto** com filtros de Sprint e Status, exportação em Excel e CSV, Dono e Segundo dono no topo e **Log do projeto** (criação, edições, arquivamento, troca de dono e cards criados).
 
 ## 4.0.0

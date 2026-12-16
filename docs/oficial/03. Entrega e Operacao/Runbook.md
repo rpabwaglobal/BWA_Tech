@@ -169,17 +169,26 @@ cd backend && DOTENV_OVERRIDE=false DB_NAME=test_alvo python manage.py test apps
 
 **Use um `DB_NAME` próprio** por execução: sem isso, duas execuções paralelas se derrubam. E cuidado com `--keepdb` depois de uma suíte que use `TransactionTestCase` — ela limpa o seed das migrações com `TRUNCATE`, e o erro aparece numa suíte diferente da que o causou.
 
-### Publicar as mudanças do PRD de dez/2026 (versão 3.0.0, ainda não feito)
+### Publicar as mudanças do PRD de dez/2026 (versões 5.0.0 e 5.1.0, publicadas em 15/12/2026)
 
-Há migrações que alteram dados existentes (avisos antigos marcados como lidos, grupos do Geek Day unidos, projetos renomeados, criados e com donos). **Faça backup do banco antes.**
+Há migrações que alteram dados existentes (avisos antigos marcados como lidos, grupos do Geek Day unidos, projetos renomeados, criados e com donos). **Faça backup do banco antes.** O deploy é **automático no push para a `main`**: o workflow constrói a imagem e o "Deploy to Hostinger VPS" sobe os containers, e a migração roda quando o backend inicia. Por isso tudo que vem "antes" tem de estar pronto antes do push.
 
-1. Backup do banco de produção, **antes de subir o container**: ele migra sozinho ao iniciar, e a migração `0083` junta os cadastros de projeto **sem volta** (só restaurando o backup).
-2. Publicar e aplicar as migrações. A carga dos donos cria os projetos que faltam **só se houver exatamente uma sprint em andamento**; publique com a sprint aberta.
-3. Reiniciar o worker e o beat do Celery (avisos de prazo e listas do Portal).
-4. Montar o histórico de sprints (abaixo).
-5. Avisar o time: card novo exige Solicitante, Contato, Prioridade, Área e Tipo.
-5b. **Depois** de subir a versão: reinicie o worker **e o beat** do Celery (o worker não recarrega) para a tarefa `empurrar_atrasos_do_dia` (08:00, todo dia) existir. Ela empurra as datas previstas dos cards a desenvolver que ficam atrás de um card atrasado em andamento; para ver o que ela faria sem gravar: `python manage.py empurrar_atrasos` (com `--executar` grava). É idempotente: rodar duas vezes no mesmo dia não anda duas vezes.
-6. **Antes** de publicar, avisar quem vai esbarrar na trava de datas (RF2): `python manage.py avisar_datas_travadas --quando <dia da publicação>` faz o ensaio e conta as pessoas; com `--executar` envia o aviso. Rode uma vez só: não há controle de "já avisado". No dia da publicação, toda data já salva fica travada.
+**Antes do push na `main`**
+
+1. Backup do banco de produção (`scripts/fetch-prod-dump.ps1`), **no dia e antes de subir o container**: a migração `0083` junta os cadastros de projeto **sem volta** (só restaurando o backup). Confira o arquivo: o teste de integridade do `.gz` e uma restauração num banco temporário com `--exit-on-error`.
+2. Ter **exatamente uma sprint em andamento**: a carga dos donos cria os projetos que faltam só nessa condição.
+3. Levar o CSV do histórico ao servidor por fora do git (abaixo). Deixe-o em `/root/`, e não dentro de `/opt/bwa_tech`.
+
+**Depois do deploy, nesta ordem**
+
+4. Conferir os containers (`docker ps`: backend, `celery-worker` e `celery-beat` com poucos minutos e `healthy`) e as migrações (`docker logs bwa_tech-backend-1 2>&1 | grep -E "Applying|Error|Traceback"`). A `0083` imprime "cadastros de projeto: A -> B" e o `OK` numa linha separada, que um filtro só por "Applying" não mostra. Em 15/12 foi 232 -> 45.
+5. O deploy **recria também o worker e o beat do Celery**, então a tarefa `empurrar_atrasos_do_dia` (08:00, todo dia) passa a existir sozinha. Só reinicie à mão se o `docker ps` mostrar os dois com o tempo antigo (o worker não recarrega). Ela empurra as datas previstas dos cards a desenvolver que ficam atrás de um card atrasado em andamento. Para ver o que ela faria sem gravar: `python manage.py empurrar_atrasos` (com `--executar` grava). É idempotente: rodar duas vezes no mesmo dia não anda duas vezes. **Rode o ensaio no dia da publicação**, porque é o único passo que muda datas sozinho.
+6. **Avisar quem vai esbarrar na trava de datas (RF2), logo depois do deploy.** O comando `avisar_datas_travadas` só existe na versão nova, então **não dá para rodá-lo antes de publicar**: `python manage.py avisar_datas_travadas --quando <dia>` faz o ensaio e conta as pessoas; com `--executar` envia o aviso. Rode uma vez só: não há controle de "já avisado". A trava vale desde o deploy, e o aviso sai minutos depois; publicar à noite faz o aviso chegar antes do expediente.
+7. Montar o histórico de sprints (abaixo) e juntar os cards duplicados, se houver.
+8. Avisar o time: card novo exige Solicitante, Contato, Prioridade, Área e Tipo, e as datas já salvas não mudam mais direto no card.
+9. Limpeza: apague o CSV do servidor e do container, e remova do `authorized_keys` da VPS a chave usada só para o backup.
+
+**Como foi em 15/12/2026:** `0083` com 232 -> 45 cadastros (45 projetos e 2.679 cards depois); 12 avisos de data enviados; histórico com 2.016 cards únicos e 2.436 fotos de sprint, com 1 par recusado (2076 -> 2217); `empurrar_atrasos` em ensaio com 0 cards.
 
 ### Montar o histórico de sprints dos cards antigos
 
@@ -189,7 +198,7 @@ python manage.py reconstruir_historico_sprints --revisao pares.csv
 python manage.py reconstruir_historico_sprints --revisao pares.csv --aplicar
 ```
 
-O CSV traz os pares confirmados à mão (`anterior_card`, `seguinte_card` e `MESMO_CARD`; só entram os marcados com "sim"). **Tem dados reais: leve ao servidor por fora do git e apague depois.** O comando recusa um par que contradiga uma ligação comprovada e não sobrescreve sem `--refazer`; as linhas gravadas pela própria virada nunca são apagadas.
+O CSV traz os pares confirmados à mão (`anterior_card`, `seguinte_card` e `MESMO_CARD`; só entram os marcados com "sim"). **Tem dados reais: leve ao servidor por fora do git e apague depois.** Dentro do container, o arquivo copiado com `docker cp` continua do `root` e o Django não o lê (`PermissionError`): libere a leitura com `docker exec -u root bwa_tech-backend-1 chmod 644 /tmp/pares.csv`, e apague o arquivo no fim. O comando recusa um par que contradiga uma ligação comprovada e não sobrescreve sem `--refazer`; as linhas gravadas pela própria virada nunca são apagadas.
 
 ### Juntar cards duplicados
 
