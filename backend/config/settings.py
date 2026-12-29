@@ -538,6 +538,11 @@ CELERY_BEAT_SCHEDULE = {
         # (setores e colaboradores do formulário de card) sempre recente.
         'schedule': crontab(minute=5),
     },
+    'formularios-avisar-demandas-de-processos': {
+        'task': 'formularios.avisar_demandas_de_processos',
+        # O envio acontece no Portal; é esta consulta que avisa quem avalia.
+        'schedule': 60.0,
+    },
     'feedbacks-liberar-pedidos': {
         'task': 'feedbacks.liberar_pedidos_no_prazo',
         # DE HORA EM HORA, no minuto 1. A REGRA continua sendo por DIA — a task

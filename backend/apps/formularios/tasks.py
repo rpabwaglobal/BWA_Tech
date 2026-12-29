@@ -2,7 +2,7 @@ import logging
 
 from celery import shared_task
 
-from . import portal_catalogo
+from . import portal_catalogo, portal_demandas
 
 logger = logging.getLogger(__name__)
 
@@ -25,3 +25,16 @@ def atualizar_catalogo_portal():
             logger.warning('Não atualizei "%s" do Portal: %s', chave, type(exc).__name__)
             resultado[chave] = None
     return resultado
+
+
+@shared_task(name='formularios.avisar_demandas_de_processos')
+def avisar_demandas_de_processos():
+    """Sino de quem avalia quando chega demanda nova no Portal. Fora do ar, fica para a próxima.
+
+    Na mesma rodada reenvia status e prazo dos cards que vieram de demandas."""
+    portal_demandas.reenviar_andamentos()
+    try:
+        return portal_demandas.avisar_demandas_novas()
+    except portal_demandas.APIException as exc:
+        logger.warning('Não consultei as demandas de processos: %s', exc.detail)
+        return 0

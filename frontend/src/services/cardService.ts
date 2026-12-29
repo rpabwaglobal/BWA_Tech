@@ -162,6 +162,8 @@ export type CardCreate = {
   projeto: string; // UUID
   /** Só na criação: sprint em que o card nasce, quando não é a atual do projeto. */
   na_sprint?: string;
+  /** Só na criação: demanda de processos que este card aceita. */
+  demanda_processos?: string;
   area?: string;
   tipo?: string;
   responsavel?: string | null; // UUID

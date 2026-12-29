@@ -76,6 +76,8 @@ import { datasTravadas, impedimentoParaConcluir } from '@/lib/datasTravadas';
 import { DescricaoDoCard } from '@/components/DescricaoDoCard';
 import { CAMPOS_NOVOS_VAZIOS } from '@/lib/camposNovos';
 import type { CardLink } from '@/services/cardService';
+import { demandaProcessosService } from '@/services/demandaProcessosService';
+import { cardDaDemanda } from '@/lib/demandaProcessos';
 import { sprintService } from '@/services/sprintService';
 import { kanbanStageService } from '@/services/kanbanStageService';
 import { cardPinService } from '@/services/cardPinService';
@@ -2328,7 +2330,11 @@ export default function ProjectDetails() {
     }
   };
 
+  // Demanda de processos que o card em criação aceita (vinda do painel Aprovações).
+  const demandaDeProcessos = useRef<{ id: string; naSprint: string } | null>(null);
+
   const openCreateCardDialog = () => {
+    demandaDeProcessos.current = null;
     // Cobre também o atalho `?newCard=1`, que não passa pelo botão.
     if (project?.arquivado) {
       setAlertMessage('Projeto arquivado não recebe card novo. Desarquive antes de criar.');
@@ -2420,9 +2426,22 @@ export default function ProjectDetails() {
     if (searchParams.get('newCard') !== '1') return;
     if (cardDialogOpen) return;
     openCreateCardDialog();
+    const demandaId = searchParams.get('demandaProcessos');
+    if (demandaId) {
+      const naSprint = searchParams.get('naSprint') ?? '';
+      demandaProcessosService
+        .get(demandaId)
+        .then((demanda) => {
+          demandaDeProcessos.current = { id: demanda.id, naSprint };
+          setCardFormData((prev) => ({ ...prev, ...cardDaDemanda(demanda) }));
+        })
+        .catch(() => setCardFormError('Não foi possível carregar a demanda de processos.'));
+    }
     // Limpa o param pra não reabrir ao F5
     const next = new URLSearchParams(searchParams);
     next.delete('newCard');
+    next.delete('demandaProcessos');
+    next.delete('naSprint');
     setSearchParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, project, searchParams]);
@@ -2828,7 +2847,16 @@ export default function ProjectDetails() {
           }
         }
       } else {
-        const newCard = await cardService.create(dataToSend);
+        const demanda = demandaDeProcessos.current;
+        const newCard = await cardService.create(
+          demanda
+            ? { ...dataToSend, demanda_processos: demanda.id, na_sprint: demanda.naSprint || undefined }
+            : dataToSend,
+        );
+        if (demanda) {
+          demandaDeProcessos.current = null;
+          window.dispatchEvent(new CustomEvent('solicitacoesChanged'));
+        }
         // Log de criação é criado automaticamente pelo backend
         setCards((prevCards) => [...prevCards, newCard]);
       }

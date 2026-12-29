@@ -591,7 +591,7 @@ export default function SprintDetails() {
   const podeAprovar = Object.values(filasAvaliadas).some(Boolean);
   const { pendencias } = usePendencias(podeAprovar);
   const totalPendente =
-    pendencias.demandas.length + pendencias.datas.length + pendencias.reaberturas.length;
+    pendencias.demandas.length + pendencias.processos.length + pendencias.datas.length + pendencias.reaberturas.length;
   const canFinalizar = hasPermission(user, 'finalize_sprints');
   const canCompartilhar = hasPermission(user, 'manage_setor_sharing');
   const canCreateCard = true;

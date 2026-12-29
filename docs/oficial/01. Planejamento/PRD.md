@@ -291,6 +291,14 @@ porque o prazo realmente passou. Não é defeito da comparação, é o dado.
 - Entram numa fila própria e podem ser **aceitas** (viram trabalho) ou **recusadas** (vão para um projeto de descartados e são encerradas).
 - Recusar **não apaga**: a demanda sai das contagens de trabalho em aberto, mas continua no histórico.
 
+### Demandas de processos (vindas do Portal)
+
+Quando um card da Gestão de Demandas de Processos envolve Tecnologia, o Portal o marca como enviado e ele aparece aqui. Ele **não entra na fila de demandas a avaliar**: fica na aba própria, **Demandas de processos**, de Aprovações. A demanda **mora no Portal**, como o chamado de Suporte: não há cópia no BWA Tech.
+
+Aceitar é criar o card: escolhe-se sprint e projeto e o formulário abre preenchido com o que veio. **A demanda só passa a aceita quando o card é salvo**, e se o Portal não gravar o aceite o card também não é criado. Vale a primeira resposta, então duas pessoas não criam dois cards. Área, prioridade, responsável e datas não são presumidos. **Recusar exige justificativa**, porque quem enviou está em outro sistema e não teria como perguntar.
+
+Depois de aceita, o card de origem no Portal mostra o **status** e o **prazo** (data final prevista) do card daqui.
+
 ### Score: quem pode receber nota
 
 O Score dá valor ao **card entregue**, por uma fórmula de critérios com peso e

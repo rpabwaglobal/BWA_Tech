@@ -24,6 +24,11 @@ from apps.feedbacks.views import FeedbackPublicoView
 from apps.formularios.portal_views import PortalFormulariosJWTView
 from apps.formularios.portal_proxy_views import PortalFormulariosProxyView
 from apps.formularios.portal_catalogo_views import PortalContatosView, PortalSolicitantesView
+from apps.formularios.portal_demandas import (
+    DemandaDeProcessoView,
+    DemandasDeProcessoView,
+    RecusarDemandaView,
+)
 
 urlpatterns = [
     path('api/', api_root, name='api-root'),
@@ -49,6 +54,11 @@ urlpatterns = [
     path('api/', include('apps.geekday.urls')),
     path('api/', include('apps.reports.urls')),
     path('api/', include('apps.feedbacks.urls')),
+    path('api/demandas-processos/', DemandasDeProcessoView.as_view(), name='demandas-processos'),
+    path('api/demandas-processos/<uuid:demanda_id>/', DemandaDeProcessoView.as_view(),
+         name='demanda-processos'),
+    path('api/demandas-processos/<uuid:demanda_id>/recusar/', RecusarDemandaView.as_view(),
+         name='recusar-demanda-processos'),
     path('api/formularios/', include('apps.formularios.urls')),
     # serve_media trata /media/ em dev E prod (com cache imutável + 304), então
     # dispensa o django.conf.urls.static.static() do modo DEBUG.

@@ -15,8 +15,8 @@
 | **Banco / mídia**                | Postgres 16.6 (container `db`) + volume Docker `backend_media` (FileSystemStorage)       |
 | **Automação**                    | Celery worker + beat (alertas de prazo, fechamento de sprint e de semana, feedbacks)     |
 | **Permissão**                    | Catálogo próprio — `view_content` é o piso de leitura; ver *Como acessar*                |
-| **Versão desta doc**             | escrita sobre a **v5.3.0**                                            |
-| **Última atualização deste doc** | 2026-12-16 (projeto aberto mais rápido, um card por vez em "Todas as sprints", Suporte com lista na hora e campo de resolução expansível)                   |
+| **Versão desta doc**             | escrita sobre a **v5.4.0**                                            |
+| **Última atualização deste doc** | 2026-12-28 (demandas vindas do Portal de Processos, na aba "Demandas de processos" de Aprovações)                                                          |
 
 ---
 
@@ -82,6 +82,7 @@ Detalhe completo em [`02. Desenvolvimento/Arquitetura e Decisoes Tecnicas.md`](0
 
 | Serviço | Para quê | Se cair |
 | --- | --- | --- |
+| **Portal BWA (demandas de processos)** | A aba "Demandas de processos" lê e responde no Portal, com o usuário de serviço do Suporte | A aba não carrega e não se aceita nem recusa; o resto de Aprovações segue |
 | **Portal de chamados** (`PORTAL_BASE_URL`) | Toda a tela de Suporte: lista, movimentação, anexos | Só o Suporte cai. O **disjuntor** abre depois de 3 falhas de rede seguidas e responde 503 na hora, sem segurar o servidor; passados 30 s manda uma sonda e **religa sozinho** quando o portal volta |
 | **Postgres** | Persistência de tudo | O backend responde erro em tudo; `depends_on: service_healthy` impede subir sem ele |
 | **Redis** | Broker do Celery e camada de canais | As tarefas agendadas param (alertas, fechamentos, feedbacks) e o tempo real silencia. O agendamento de fechamento de sprint vira só um aviso no log — há redes de segurança, ver o Runbook |

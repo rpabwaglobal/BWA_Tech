@@ -1,17 +1,24 @@
 import { cardService, type Card } from './cardService';
 import { cardDateChangeRequestService, type CardDueDateChangeRequest } from './cardDateChangeRequestService';
 import { cardReopenRequestService, type CardReopenRequest } from './cardReopenRequestService';
+import { demandaProcessosService, type DemandaDeProcesso } from './demandaProcessosService';
 import { projectService } from './projectService';
 
-export type AbaDeAprovacao = 'demandas' | 'datas' | 'reaberturas';
+export type AbaDeAprovacao = 'demandas' | 'processos' | 'datas' | 'reaberturas';
 
 export type Pendencias = {
   demandas: Card[];
+  processos: DemandaDeProcesso[];
   datas: CardDueDateChangeRequest[];
   reaberturas: CardReopenRequest[];
 };
 
-export const SEM_PENDENCIAS: Pendencias = { demandas: [], datas: [], reaberturas: [] };
+export const SEM_PENDENCIAS: Pendencias = {
+  demandas: [],
+  processos: [],
+  datas: [],
+  reaberturas: [],
+};
 
 /**
  * A fila de demandas são os cards "A desenvolver" do projeto Sugestões.
@@ -30,12 +37,14 @@ export async function demandasPendentes(): Promise<Card[]> {
   return cards.flat().filter((c) => !c.projeto_detail?.sprint_detail?.finalizada);
 }
 
-/** As três filas do painel Aprovações. Uma que falhe não derruba as outras. */
+/** As filas do painel Aprovações. Uma que falhe não derruba as outras. */
 export async function carregarPendencias(): Promise<Pendencias> {
-  const [demandas, datas, reaberturas] = await Promise.all([
+  const [demandas, processos, datas, reaberturas] = await Promise.all([
     demandasPendentes().catch(() => []),
+    // 403 para quem não avalia: a aba fica vazia, como as outras.
+    demandaProcessosService.list().catch(() => []),
     cardDateChangeRequestService.list({ status: 'pending' }).catch(() => []),
     cardReopenRequestService.list({ status: 'pending', ordering: '-created_at' }).catch(() => []),
   ]);
-  return { demandas, datas, reaberturas };
+  return { demandas, processos, datas, reaberturas };
 }

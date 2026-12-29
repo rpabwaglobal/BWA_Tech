@@ -12,6 +12,7 @@ export function abrirAprovacoes(aba?: AbaDeAprovacao) {
 export function filasQueAvalia(user: Parameters<typeof hasPermission>[0]) {
   return {
     demandas: hasPermission(user, 'manage_projects'),
+    processos: hasPermission(user, 'manage_projects'),
     datas: hasPermission(user, 'approve_due_date_requests'),
     reaberturas: hasPermission(user, 'approve_card_reopen'),
   };

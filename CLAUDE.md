@@ -58,7 +58,8 @@ migrações, e o erro aparece numa suíte diferente da que o causou.
 
 Suíte inteira só num passe final, antes de empurrar.
 
-**O frontend não tem teste nem infraestrutura de teste.** Verificação de
+**O frontend só testa lógica pura** (`vitest`, `npm test`, arquivos em
+`frontend/src/lib/`). Nenhuma tela ou componente é testado: verificação de
 interface é manual — não afirme que testou o que não dá para testar.
 
 ### 5. Um teste que pega a PRÓXIMA regressão vale mais que dez que pegam a anterior

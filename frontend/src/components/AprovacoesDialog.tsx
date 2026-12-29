@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -13,17 +14,20 @@ import { usePendencias } from '@/hooks/usePendencias';
 import { EVENTO_ABRIR_APROVACOES, filasQueAvalia } from '@/lib/aprovacoes';
 import { projetoNaSprint } from '@/lib/projetoSprint';
 import { ehSoDia, rotuloDaData } from '@/lib/datasTravadas';
+import { ROUTES } from '@/routes';
 import { CardsDoDevDaSolicitacao } from '@/components/CardsDoDevDaSolicitacao';
 import { Input } from '@/components/ui/input';
 import type { AbaDeAprovacao } from '@/services/aprovacoesService';
 import { cardDateChangeRequestService } from '@/services/cardDateChangeRequestService';
 import { cardReopenRequestService } from '@/services/cardReopenRequestService';
-import { cardService, type Card } from '@/services/cardService';
+import { cardService } from '@/services/cardService';
+import { demandaProcessosService } from '@/services/demandaProcessosService';
 import { projectService, type Project } from '@/services/projectService';
 import { sprintService, type Sprint } from '@/services/sprintService';
 
 const ABAS: { chave: AbaDeAprovacao; rotulo: string }[] = [
   { chave: 'demandas', rotulo: 'Demandas a avaliar' },
+  { chave: 'processos', rotulo: 'Demandas de processos' },
   { chave: 'datas', rotulo: 'Solicitações de data' },
   { chave: 'reaberturas', rotulo: 'Reabertura de cards' },
 ];
@@ -42,12 +46,10 @@ const SELECT =
 
 /** Aceitar uma demanda é dizer em que sprint e projeto ela vira trabalho. */
 function AceitarDemanda({
-  card,
   onAceitar,
   onCancelar,
 }: {
-  card: Card;
-  onAceitar: (card: Card, sprintId: string, projetoId: string) => Promise<void>;
+  onAceitar: (sprintId: string, projetoId: string) => Promise<void> | void;
   onCancelar: () => void;
 }) {
   const [sprints, setSprints] = useState<Sprint[]>([]);
@@ -72,7 +74,7 @@ function AceitarDemanda({
     <div className="mt-2 flex flex-wrap items-center gap-2">
       <select
         aria-label="Sprint"
-        className={SELECT}
+        className={`${SELECT} w-36`}
         value={sprintId}
         onChange={(e) => {
           setSprintId(e.target.value);
@@ -88,7 +90,7 @@ function AceitarDemanda({
       </select>
       <select
         aria-label="Projeto"
-        className={SELECT}
+        className={`${SELECT} w-0 min-w-[12rem] flex-1`}
         value={projetoId}
         disabled={!sprintId}
         onChange={(e) => setProjetoId(e.target.value)}
@@ -105,7 +107,7 @@ function AceitarDemanda({
         disabled={!sprintId || !projetoId || salvando}
         onClick={async () => {
           setSalvando(true);
-          await onAceitar(card, sprintId, projetoId);
+          await onAceitar(sprintId, projetoId);
           setSalvando(false);
         }}
       >
@@ -135,6 +137,7 @@ export function AprovacoesDialog() {
   const { user } = useAuth();
   const avalia = filasQueAvalia(user);
   const [open, setOpen] = useState(false);
+  const navegar = useNavigate();
   const [aba, setAba] = useState<AbaDeAprovacao>('demandas');
   const [aberta, setAberta] = useState<string | null>(null);
   const [aceitando, setAceitando] = useState<string | null>(null);
@@ -278,17 +281,73 @@ export function AprovacoesDialog() {
                       )}
                       {aceitando === String(card.id) && (
                         <AceitarDemanda
-                          card={card}
                           onCancelar={() => setAceitando(null)}
-                          onAceitar={(c, sprintId, projetoId) =>
+                          onAceitar={(sprintId, projetoId) =>
                             executar(() =>
-                              cardService.update(c.id, {
+                              cardService.update(card.id, {
                                 projeto: projetoId,
                                 status: 'a_desenvolver',
                                 na_sprint: sprintId,
                               }),
                             )
                           }
+                        />
+                      )}
+                    </Linha>
+                  )))}
+
+            {aba === 'processos' &&
+              (pendencias.processos.length === 0
+                ? vazio('Não há demandas de processos para serem avaliadas.')
+                : pendencias.processos.map((demanda) => (
+                    <Linha
+                      key={demanda.id}
+                      titulo={demanda.titulo}
+                      acoes={
+                        avalia.processos && aceitando !== `processo-${demanda.id}`
+                          ? decisao(
+                              `processo-${demanda.id}`,
+                              () => setAceitando(`processo-${demanda.id}`),
+                              () => {
+                                // Falha de propósito: o `executar` mostra o texto e deixa o campo aberto.
+                                if (!motivoRecusa.trim()) {
+                                  return Promise.reject({
+                                    response: {
+                                      data: { detail: 'Informe a justificativa da recusa.' },
+                                    },
+                                  });
+                                }
+                                return demandaProcessosService.recusar(demanda.id, motivoRecusa.trim());
+                              },
+                              'Aceitar',
+                            )
+                          : null
+                      }
+                    >
+                      <div className={fraco}>
+                        {demanda.codigo} · {demanda.solicitante_nome || 'Solicitante não informado'} ·{' '}
+                        {dataHora(demanda.created_at)}
+                      </div>
+                      <div className={`${fraco} whitespace-pre-wrap break-words`}>{demanda.descricao}</div>
+                      {recusando === `processo-${demanda.id}` && (
+                        <Input
+                          className="mt-2"
+                          placeholder="Justificativa da recusa (obrigatória)"
+                          value={motivoRecusa}
+                          onChange={(e) => setMotivoRecusa(e.target.value)}
+                        />
+                      )}
+                      {aceitando === `processo-${demanda.id}` && (
+                        <AceitarDemanda
+                          onCancelar={() => setAceitando(null)}
+                          // Abre o formulário de card do projeto, preenchido; a demanda só é
+                          // aceita quando o card for salvo.
+                          onAceitar={(sprintId, projetoId) => {
+                            setOpen(false);
+                            navegar(
+                              `${ROUTES.projeto(projetoId)}?newCard=1&demandaProcessos=${demanda.id}&naSprint=${sprintId}`,
+                            );
+                          }}
                         />
                       )}
                     </Linha>

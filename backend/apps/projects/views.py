@@ -1815,7 +1815,18 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         if _projeto_do_fluxo_de_feedback(projeto):
             raise PermissionDenied(FEEDBACK_SOMENTE_LEITURA)
         checar_escrita_no_pai(self.request.user, projeto)
-        card = serializer.save(criado_por=self.request.user)
+        # Aceitar uma demanda de processos É criar o card: se o Portal não gravar o aceite, o card não fica.
+        demanda_id = self.request.data.get('demanda_processos')
+        if demanda_id:
+            from apps.formularios import portal_demandas
+
+            with transaction.atomic():
+                card = serializer.save(
+                    criado_por=self.request.user,
+                    demanda_processos=portal_demandas.identificador(demanda_id))
+                portal_demandas.responder(demanda_id, self.request.user, 'aceita')
+        else:
+            card = serializer.save(criado_por=self.request.user)
         log_projeto.registrar(card.projeto, ProjetoLogAcao.CARD_CRIADO, self.request.user, card.nome)
         if (projeto.nome.strip().lower() == self.PROJETO_DAS_DEMANDAS
                 and card.status == CardStatus.A_DESENVOLVER):

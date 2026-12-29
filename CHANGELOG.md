@@ -100,6 +100,36 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 5.5.1
+
+Data: 29/12/2026 · migração de banco: **não**
+
+**O que mudou para quem usa**
+
+- Nada muda na tela. Ajuste interno no registro de mudanças do card, que passa a tratar o vínculo com a demanda de processos como campo não editável, e limpeza de um import sem uso em Aprovações.
+
+## 5.5.0
+
+Data: 29/12/2026 · migração de banco: **sim** (`projects.0086`)
+
+**O que mudou para quem usa**
+
+- O card aberto a partir de uma demanda de processos passa a informar o Portal: o status e a data final prevista aparecem no card de origem, e acompanham cada mudança.
+- Cards aceitos antes desta versão não têm o vínculo e não são informados.
+
+## 5.4.0
+
+Data: 28/12/2026 · migração de banco: **não**
+
+**O que mudou para quem usa**
+
+- **Aprovações ganhou a aba "Demandas de processos".** O setor de Processos envia, pelo Portal, o card que envolve Tecnologia, e ele aparece nessa aba com título, solicitante e descrição. Quem gerencia projetos é avisado no sino em até cerca de 1 minuto.
+- **Aceitar abre a criação do card.** Escolhe-se a sprint e o projeto, e o formulário de card abre com nome, descrição e, quando há correspondente, o tipo já preenchidos. O restante é preenchido por quem aceitou. A demanda só conta como aceita quando o card é salvo.
+- **Recusar exige justificativa**, que volta para o Portal.
+- **Como funciona:** igual ao Suporte. A demanda fica no Portal, lida e respondida com o usuário de serviço (`PORTAL_USERNAME`). Não há chave nem variável nova.
+- **Para publicar:** publicar o Portal antes e conceder ao usuário de serviço a permissão `gestao_demandas_processos.tecnologia`.
+- **Limitações:** com o Portal fora do ar, a aba não carrega e não dá para aceitar nem recusar. Demanda recusada não pode ser reenviada, e anexos não vêm junto.
+
 ## 5.3.0
 
 Data: 16/12/2026 · migração de banco: **não**

@@ -61,6 +61,7 @@ IGNORADOS = {
     # RF9, etapa 1: espelho da sprint do projeto. Quando a virada passar a MOVER o
     # card, esta linha sai daqui e a mudança de sprint ganha o seu próprio registro.
     'sprint': 'espelho da sprint do projeto (a virada de sprint tem o próprio evento no log)',
+    'demanda_processos': 'vínculo com a demanda do Portal, gravado na criação e não editável',
 }
 
 

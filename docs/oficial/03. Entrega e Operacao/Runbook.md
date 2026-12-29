@@ -231,6 +231,14 @@ Para conferir o que o sistema considera feriado num intervalo:
 GET /api/feriados/?inicio=2026-01-01&fim=2026-12-31
 ```
 
+### Ligar as demandas de processos do Portal (5.4.0)
+
+1. Publicar o Portal (backend) com as migrações e rodar `seed_permissoes_demandas_processos`.
+2. No Portal, conceder `gestao_demandas_processos.tecnologia` ao usuário de serviço (o de `PORTAL_USERNAME`).
+3. Publicar o BWA Tech. Não há variável nova.
+
+Aba sem demandas quando deveria ter: conferir a permissão do usuário de serviço e as variáveis `PORTAL_*`. Sino sem aviso: conferir o Celery Beat.
+
 ### Forçar um deploy sem commit novo
 
 Pela aba Actions do GitHub, executando o workflow de build manualmente.

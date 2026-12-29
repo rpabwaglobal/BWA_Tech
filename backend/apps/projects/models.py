@@ -750,6 +750,9 @@ class Card(models.Model):
         help_text='Quando o projeto for marcado como Entregue, este card gera um pedido '
                   'de feedback com link público próprio.',
     )
+    #: Demanda de processos do Portal que virou este card. É por ela que o Portal recebe status e prazo.
+    demanda_processos = models.UUIDField(null=True, blank=True, editable=False, db_index=True)
+
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='Data de Criação')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='Data de Atualização')
 
