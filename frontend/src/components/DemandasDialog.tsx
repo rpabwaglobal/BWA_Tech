@@ -11,9 +11,15 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/context/AuthContext';
+import { SeletorDeContato } from '@/components/CamposNovosCard';
+import { SeletorDeSolicitante } from '@/components/transformacao/campos';
 import { demandasPendentes } from '@/services/aprovacoesService';
-import { CARD_AREAS, CARD_PRIORITIES, CARD_TYPES, cardService, type Card } from '@/services/cardService';
+import {
+  CARD_AREAS_ANTIGAS, CARD_AREAS_ATUAIS, CARD_PRIORITIES_ANTIGAS, CARD_PRIORITIES_ATUAIS,
+  CARD_TYPES_ANTIGOS, CARD_TYPES_ATUAIS, cardService, opcoesDoCampo, type Card,
+} from '@/services/cardService';
 import { projectService } from '@/services/projectService';
+import { transformacaoService } from '@/services/transformacaoService';
 import {
   EVENTO_ABRIR_DEMANDAS,
   ehAutorDaDemanda,
@@ -31,19 +37,33 @@ type Campos = {
   area: string;
   tipo: string;
   prioridade: string;
+  solicitante_id: string;
+  contato_id: string;
+  contato_nome: string;
+  contato_setor: string;
 };
 
 const VAZIO: Campos = {
-  nome: '', descricao: '', script_url: '', area: 'backend', tipo: 'feature', prioridade: 'media',
+  nome: '', descricao: '', script_url: '', area: '', tipo: '', prioridade: '',
+  solicitante_id: '', contato_id: '', contato_nome: '', contato_setor: '',
 };
 
 const camposDoCard = (c: Card): Campos => ({
   nome: c.nome, descricao: c.descricao || '', script_url: c.script_url || '',
   area: c.area, tipo: c.tipo, prioridade: c.prioridade,
+  solicitante_id: c.solicitante_id || '', contato_id: c.contato_id || '',
+  contato_nome: c.contato_nome || '', contato_setor: c.contato_setor || '',
+});
+
+/** O que vai para a API. Os nomes do contato são só da tela: o servidor os busca no Portal. */
+const corpoDaDemanda = (v: Campos) => ({
+  nome: v.nome, descricao: v.descricao || '', script_url: v.script_url || null,
+  area: v.area, tipo: v.tipo, prioridade: v.prioridade,
+  solicitante_id: v.solicitante_id, contato_id: v.contato_id,
 });
 
 function FormularioDaDemanda({
-  valor, onChange, onEnviar, onCancelar, enviando, rotulo, erro,
+  valor, onChange, onEnviar, onCancelar, enviando, rotulo, erro, exigePessoas,
 }: {
   valor: Campos;
   onChange: (v: Campos) => void;
@@ -52,6 +72,8 @@ function FormularioDaDemanda({
   enviando: boolean;
   rotulo: string;
   erro: string;
+  /** Demanda nova: Solicitante e Contato obrigatórios (RF-49). A antiga não os tem. */
+  exigePessoas: boolean;
 }) {
   const set = (parcial: Partial<Campos>) => onChange({ ...valor, ...parcial });
   return (
@@ -71,6 +93,19 @@ function FormularioDaDemanda({
           onChange={(e) => set({ nome: e.target.value })}
           required
         />
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label>Solicitante{exigePessoas && ' *'}</Label>
+          <SeletorDeSolicitante valor={valor.solicitante_id} onChange={(v) => set({ solicitante_id: v })} />
+        </div>
+        <div className="space-y-2">
+          <Label>Contato{exigePessoas && ' *'}</Label>
+          <SeletorDeContato valor={valor} limpavel={!exigePessoas}
+            onEscolher={(c) => set({
+              contato_id: c?.id ?? '', contato_nome: c?.nome ?? '', contato_setor: c?.setor ?? '',
+            })} />
+        </div>
       </div>
       <div className="space-y-2">
         <Label htmlFor="demanda-descricao">Descrição / Instruções</Label>
@@ -97,14 +132,16 @@ function FormularioDaDemanda({
           <Label htmlFor="demanda-area">Área *</Label>
           <select id="demanda-area" className={SELECT} value={valor.area}
             onChange={(e) => set({ area: e.target.value })} required>
-            {CARD_AREAS.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
+            <option value="" disabled>Selecionar</option>
+            {opcoesDoCampo(CARD_AREAS_ATUAIS, CARD_AREAS_ANTIGAS, valor.area).map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
           </select>
         </div>
         <div className="space-y-2">
           <Label htmlFor="demanda-tipo">Tipo *</Label>
           <select id="demanda-tipo" className={SELECT} value={valor.tipo}
             onChange={(e) => set({ tipo: e.target.value })} required>
-            {CARD_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            <option value="" disabled>Selecionar</option>
+            {opcoesDoCampo(CARD_TYPES_ATUAIS, CARD_TYPES_ANTIGOS, valor.tipo).map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
           </select>
         </div>
       </div>
@@ -112,7 +149,8 @@ function FormularioDaDemanda({
         <Label htmlFor="demanda-prioridade">Prioridade *</Label>
         <select id="demanda-prioridade" className={SELECT} value={valor.prioridade}
           onChange={(e) => set({ prioridade: e.target.value })} required>
-          {CARD_PRIORITIES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          <option value="" disabled>Selecionar</option>
+          {opcoesDoCampo(CARD_PRIORITIES_ATUAIS, CARD_PRIORITIES_ANTIGAS, valor.prioridade).map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
         </select>
       </div>
       {erro && (
@@ -145,6 +183,7 @@ export function DemandasDialog() {
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState('');
   const [minhas, setMinhas] = useState<Card[] | null>(null);
+  const [daTD, setDaTD] = useState<Set<string>>(new Set());
   const [editando, setEditando] = useState<Card | null>(null);
   const [edicao, setEdicao] = useState<Campos>(VAZIO);
   const [retirando, setRetirando] = useState<string | null>(null);
@@ -169,8 +208,13 @@ export function DemandasDialog() {
     if (!aberto || aba !== 'minhas') return;
     let ativo = true;
     demandasPendentes()
-      .then((todas) => {
-        if (ativo) setMinhas(todas.filter((c) => ehAutorDaDemanda(c, user?.id)));
+      .then(async (todas) => {
+        const suas = todas.filter((c) => ehAutorDaDemanda(c, user?.id));
+        // A que veio da TD não se edita aqui: quem a recolhe é o card de lá.
+        const origens = suas.length ? await transformacaoService.origem(suas.map((c) => c.id)).catch(() => ({})) : {};
+        if (!ativo) return;
+        setDaTD(new Set(Object.keys(origens)));
+        setMinhas(suas);
       })
       .catch(() => {
         if (ativo) setMinhas([]);
@@ -181,6 +225,11 @@ export function DemandasDialog() {
   }, [aberto, aba, user?.id, versao]);
 
   const criar = async () => {
+    // Os dois não são campos nativos: o `required` do navegador não os alcança.
+    if (!novo.solicitante_id || !novo.contato_id) {
+      setErro('Escolha o Solicitante e o Contato.');
+      return;
+    }
     setErro('');
     setEnviando(true);
     try {
@@ -191,13 +240,8 @@ export function DemandasDialog() {
         return;
       }
       await cardService.create({
-        nome: novo.nome,
-        descricao: novo.descricao || '',
-        script_url: novo.script_url || null,
+        ...corpoDaDemanda(novo),
         projeto: sugestoes.id,
-        area: novo.area,
-        tipo: novo.tipo,
-        prioridade: novo.prioridade,
         status: 'a_desenvolver',
       });
       setNovo(VAZIO);
@@ -218,14 +262,7 @@ export function DemandasDialog() {
     setErro('');
     setEnviando(true);
     try {
-      await cardService.update(editando.id, {
-        nome: edicao.nome,
-        descricao: edicao.descricao || '',
-        script_url: edicao.script_url || null,
-        area: edicao.area,
-        tipo: edicao.tipo,
-        prioridade: edicao.prioridade,
-      });
+      await cardService.update(editando.id, corpoDaDemanda(edicao));
       setEditando(null);
       setMinhas(null);
       setAviso('Demanda atualizada.');
@@ -266,7 +303,7 @@ export function DemandasDialog() {
           <DialogTitle>Demandas recebidas</DialogTitle>
           <DialogDescription>
             Um pedido de trabalho novo. Entra na fila de Aprovações, e quem avalia aceita —
-            escolhendo sprint e projeto — ou recusa.
+            escolhendo sprint, projeto e responsável — ou recusa.
           </DialogDescription>
         </DialogHeader>
         <div className="flex gap-2">
@@ -282,12 +319,12 @@ export function DemandasDialog() {
         {aba === 'nova' ? (
           <FormularioDaDemanda
             valor={novo} onChange={setNovo} onEnviar={criar} enviando={enviando}
-            rotulo="Criar demanda" erro={erro}
+            rotulo="Criar demanda" erro={erro} exigePessoas
           />
         ) : editando ? (
           <FormularioDaDemanda
             valor={edicao} onChange={setEdicao} onEnviar={salvarEdicao} enviando={enviando}
-            rotulo="Salvar" erro={erro} onCancelar={() => setEditando(null)}
+            rotulo="Salvar" erro={erro} exigePessoas={false} onCancelar={() => setEditando(null)}
           />
         ) : minhas === null ? (
           <p className="text-sm text-[var(--color-muted-foreground)]">Carregando…</p>
@@ -307,6 +344,9 @@ export function DemandasDialog() {
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-2">
+                  {daTD.has(String(c.id)) ? (
+                    <span className="text-xs text-[var(--color-muted-foreground)]">Recolha pela Transformação Digital</span>
+                  ) : (<>
                   <Button size="sm" variant="outline"
                     onClick={() => { setEdicao(camposDoCard(c)); setEditando(c); setErro(''); setAviso(''); }}>
                     Editar
@@ -314,6 +354,7 @@ export function DemandasDialog() {
                   <Button size="sm" variant="outline" onClick={() => retirar(c)}>
                     {retirando === c.id ? 'Confirmar retirada' : 'Retirar'}
                   </Button>
+                  </>)}
                 </div>
               </li>
             ))}

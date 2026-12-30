@@ -100,6 +100,34 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 5.6.0
+
+Data: 30/12/2026 · migração de banco: **sim** (`accounts/0033`, `projects/0086` e `0087`, `transformacao/0001` a `0003`; só criam, não alteram dados)
+
+**O que mudou para quem usa**
+
+- **Tela nova: Transformação Digital.** O trabalho da TD ganhou um funil próprio de 11 etapas, da demanda ao ganho medido, fora das sprints. Cinco abas: **Visão geral** (indicadores), **Iniciativas** (quadro e lista), **Triagem** (notas, pontuação e fila), **Bloqueios** (tudo que espera alguém) e **Etapas e regras**.
+- **Cada etapa diz o que falta.** O card mostra a próxima etapa e os itens que faltam, e clicar num item leva ao campo. O servidor cobra a mesma lista por qualquer caminho.
+- **Visão geral da TD:** cards por etapa, ganho em andamento e realizado, o que precisa de atenção, tempo em cada etapa e riscos. Clicar num número abre os cards que o formam.
+- **Revisão do ganho em 30 e 90 dias** da implantação, e **lembretes diários ao Líder TD**: pendência bloqueante há mais de 7 dias, card parado há mais de 14 e revisão vencida. Cada situação avisa uma vez só.
+- **A descoberta tem limite de cards**, configurável, e a fila é ordenada pela pontuação.
+- **Permissão nova: Gerenciar a Transformação Digital.** Todos veem a tela; só quem a tem altera. Nenhum cargo a recebe sozinho.
+- **Tela Cards:** filtros e colunas da TD, também na exportação. As colunas só aparecem quando a consulta é da TD.
+- **Passagem para os devs.** Ao sair de Em Especificação, a TD confere o que vai e confirma: a demanda aparece sozinha em Aprovações, já preenchida. Voltar o card antes da resposta a recolhe. Bug e ajuste pequeno podem ir **direto da Triagem**.
+- **Aprovações: aceitar ficou mais completo, para toda demanda.** Escolhe-se sprint, projeto e responsável, vendo quando cada dev fica livre, e dá para criar vários cards de uma vez. A demanda da TD exige responsável, e recusá-la exige motivo.
+- **O card da TD anda sozinho.** O primeiro card dos devs que começa o leva para Em Desenvolvimento; todos concluídos, para Homologação. Cada mudança deles entra na timeline, e a TD é avisada no aceite, na devolução e na conclusão.
+- **"Card da TD" dentro do card do dev** e da demanda: abre a origem e mostra os dados de negócio, só para leitura.
+- **Abrir correção**, em Homologação: cria um Bug para os devs, já vinculado, sem passar por Aprovações.
+- **O formulário de demanda mudou para todos:** Solicitante e Contato são obrigatórios, e Prioridade, Área e Tipo usam as listas atuais. Demanda antiga continua editável sem eles.
+- **Tema claro corrigido no app inteiro.** Quem usava o app no claro com o Windows no escuro (ou o contrário) via partes da tela com as cores do outro tema. Agora vale sempre o tema escolhido no app.
+- **Links no card da TD:** incluem-se e removem-se na aba Entrega, entram na timeline e seguem para os devs na passagem.
+- **Apagar um card dos devs** vinculado registra na timeline da TD quem apagou e recalcula a etapa. O card da TD não se apaga: a saída é Inviabilizar.
+- **Corrigido: arrastar na visão "Por status" da sprint.** Da 5.2.0 à 5.5.2, mover um card para uma etapa de trabalho era sempre recusado, dizendo que faltavam solicitante e contato mesmo com os dois preenchidos.
+- **Contato antes do Solicitante** no formulário de card e no encaixe: ao escolher o contato, o setor dele entra sozinho como Solicitante, e ainda pode ser trocado.
+- **Links antigos** dos cards da TD, inclusive os de notificações, abrem na tela nova.
+
+**Para publicar:** os cards atuais só vão para o funil com o comando `migrar_transformacao_digital` (ver o Runbook, §6). Antes disso, a tela abre vazia, com um aviso. Depois, escolher o **Contato da TD** em Etapas e regras: sem ele, nenhum card passa para os devs.
+
 ## 5.5.2
 
 Data: 29/12/2026 · migração de banco: **não**

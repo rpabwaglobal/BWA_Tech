@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* `dark:` segue o tema escolhido NO APP (a classe `.dark` na raiz). Sem esta linha o
+   Tailwind 4 segue o do sistema operacional: Windows escuro com o app no claro pintava
+   etiquetas com as cores do tema errado. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   /* === CORES - MODO CLARO (Material 3 inspirado) === */
   --color-background: hsl(280 32% 97%);

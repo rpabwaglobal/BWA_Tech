@@ -15,8 +15,8 @@
 | **Banco / mídia**                | Postgres 16.6 (container `db`) + volume Docker `backend_media` (FileSystemStorage)       |
 | **Automação**                    | Celery worker + beat (alertas de prazo, fechamento de sprint e de semana, feedbacks)     |
 | **Permissão**                    | Catálogo próprio — `view_content` é o piso de leitura; ver *Como acessar*                |
-| **Versão desta doc**             | escrita sobre a **v5.5.2**                                            |
-| **Última atualização deste doc** | 2026-12-29 (virada de sprint: cards na sprint fechada e fim dos avisos sem mudança)                                                          |
+| **Versão desta doc**             | escrita sobre a **v5.6.0**                                            |
+| **Última atualização deste doc** | 2026-12-30 (tela Transformação Digital: funil próprio, fora das sprints, com passagem automática para os devs, indicadores e lembretes) |
 
 ---
 
@@ -26,7 +26,7 @@ O trabalho da BWA é organizado em **Sprint → Projeto → Card**, e o peso est
 
 Quem entra cai no **painel**, com o que está em desenvolvimento e quem está sem card. O quadro da sprint mostra **os projetos como colunas**; o quadro do projeto mostra **as etapas do kanban como colunas**, com cards arrastáveis. Quando uma sprint é finalizada, o trabalho pendente **segue para a sprint seguinte** no mesmo card e no mesmo projeto, e a sprint encerrada continua mostrando como terminou *(dez/2026, ainda não lançado)*.
 
-Em volta desse núcleo há seis frentes com regras próprias: **Prioridades** (da semana e do dia, esta com um *Daily Mode* que conduz a reunião uma pessoa por vez), **Feedbacks** pós-entrega (link público anônimo, promovido automaticamente aos 30 dias), **Suporte** (os chamados nascem num portal externo; o BWA Tech só os recebe por proxy), **Geek Day**, **Score** e **Demandas/Sugestões**.
+Em volta desse núcleo há sete frentes com regras próprias: **Transformação Digital** (o funil contínuo da TD, da demanda ao ganho medido, fora das sprints), **Prioridades** (da semana e do dia, esta com um *Daily Mode* que conduz a reunião uma pessoa por vez), **Feedbacks** pós-entrega (link público anônimo, promovido automaticamente aos 30 dias), **Suporte** (os chamados nascem num portal externo; o BWA Tech só os recebe por proxy), **Geek Day**, **Score** e **Demandas/Sugestões**.
 
 **Princípio central:** autorização é sempre `has_perm('accounts.<codename>')` — nunca `role == 'admin'`. Cargos são criados por supervisores e podem se chamar qualquer coisa; quem decide o acesso são as permissões que o cargo carrega.
 

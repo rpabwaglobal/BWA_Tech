@@ -59,6 +59,7 @@ urlpatterns = [
          name='demanda-processos'),
     path('api/demandas-processos/<uuid:demanda_id>/recusar/', RecusarDemandaView.as_view(),
          name='recusar-demanda-processos'),
+    path('api/td/', include('apps.transformacao.urls')),
     path('api/formularios/', include('apps.formularios.urls')),
     # serve_media trata /media/ em dev E prod (com cache imutável + 304), então
     # dispensa o django.conf.urls.static.static() do modo DEBUG.

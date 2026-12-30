@@ -240,6 +240,17 @@ class Project(models.Model):
         verbose_name='Projeto Sistêmico',
         help_text='Projetos sistêmicos (Suporte, Sugestões, Projetos Descartados) são excluídos de métricas e operações em massa.',
     )
+    # QUAL fluxo próprio mora neste projeto. Vazio = nenhum.
+    #
+    # Existe porque o par `is_system` no projeto E na sprint, que era a identidade
+    # do "Monitoramento de Feedbacks", deixou de ser único: a Transformação Digital
+    # também fica fora do ciclo de sprints. Sem este campo ela apareceria fixada
+    # como fluxo de feedback em toda sprint, e o motor de feedback acharia duas
+    # sprints sistêmicas onde espera uma.
+    fluxo = models.CharField(
+        max_length=30, blank=True, default='', db_index=True, editable=False,
+        choices=[('transformacao_digital', 'Transformação Digital')],
+        verbose_name='Fluxo próprio')
     # Segmentação por setor (Fase 4+): default herdado da sprint no save().
     setor = models.ForeignKey(
         'accounts.SetorCatalogo', on_delete=models.PROTECT, blank=True,

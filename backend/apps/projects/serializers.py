@@ -51,6 +51,8 @@ from apps.accounts.profile_picture_utils import get_profile_picture_url
 from apps.accounts.scoping import (cards_editaveis, projetos_editaveis,
                                    scope_cards, scope_projects, scope_sprints,
                                    scope_users, sprints_editaveis)
+from apps.transformacao.etapas import ROTULOS as ROTULOS_DA_TD
+
 from .campos_novos import exige_campos_novos
 from .mudanca_de_data import campos_travados_alterados, como_instante, passa_do_prazo_do_solicitante
 from .historico_sprint import arquivados_em_sprint_encerrada, situacoes_de_quem_seguiu
@@ -572,7 +574,7 @@ class ProjectSerializer(serializers.ModelSerializer):
                  'data_inicio_desenvolvimento', 'data_entrega', 'data_homologacao',
                  'data_adiamento_solicitada', 'nova_data_prevista', 'adiamento_aprovado',
                  'arquivado', 'arquivado_em', 'arquivado_por', 'arquivado_por_name',
-                 'is_system', 'setor', 'setores_compartilhados',
+                 'is_system', 'fluxo', 'setor', 'setores_compartilhados',
                  'dono', 'dono_name', 'segundo_dono', 'segundo_dono_name',
                  'cards_count', 'cards_entregues_count', 'cards_em_desenvolvimento_count',
                  'created_at', 'updated_at']
@@ -583,7 +585,7 @@ class ProjectSerializer(serializers.ModelSerializer):
         # nunca editável via API pública para evitar marcar projetos arbitrários.
         read_only_fields = ['created_at', 'updated_at', 'data_criacao',
                             'arquivado', 'arquivado_em', 'arquivado_por', 'arquivado_por_name',
-                            'is_system',
+                            'is_system', 'fluxo',
                             # Donos só mudam pela rota `definir-donos` (permissão própria).
                             'dono', 'segundo_dono']
 
@@ -1595,6 +1597,9 @@ class CardKanbanSerializer(DatasPendentesMixin, DevTimeFormattedMixin, serialize
             'responsavel_profile_picture_url',
             'status', 'status_display', 'prioridade', 'prioridade_display',
             'data_inicio', 'data_fim', 'finalizado_em',
+            # O arraste na visão "Por status" confere estes dois antes de mover: sem
+            # eles aqui, a tela diz que faltam mesmo com o card preenchido.
+            'solicitante_id', 'contato_id',
             'segundos_corridos_desenvolvimento', 'dias_corridos_desenvolvimento',
             'dias_uteis_desenvolvimento',
             'minutos_uteis_desenvolvimento', 'horas_uteis_desenvolvimento',
@@ -2426,13 +2431,26 @@ class CardTabelaSerializer(serializers.ModelSerializer):
     projeto_nome = serializers.CharField(source='projeto.nome', read_only=True)
     sprint_nome = serializers.CharField(source='sprint.nome', read_only=True, default='')
     responsavel_name = serializers.SerializerMethodField()
-    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    status_display = serializers.SerializerMethodField()
     area_display = serializers.CharField(source='get_area_display', read_only=True)
     tipo_display = serializers.CharField(source='get_tipo_display', read_only=True)
     prioridade_display = serializers.CharField(source='get_prioridade_display', read_only=True)
+    # Os campos de negócio da Transformação Digital (RF-14); `null` em qualquer
+    # outro card, para eles não aparecerem fora da TD (RNF-02).
+    td = serializers.SerializerMethodField()
 
     def get_responsavel_name(self, obj):
         return format_user_name(obj.responsavel) if obj.responsavel_id else ''
+
+    def get_status_display(self, obj):
+        return ROTULOS_DA_TD.get(obj.status) or obj.get_status_display()
+
+    def get_td(self, obj):
+        ini = getattr(obj, 'iniciativa', None)
+        if ini is None:
+            return None
+        from apps.transformacao.tabela import colunas
+        return colunas(ini)
 
     class Meta:
         model = Card
@@ -2442,7 +2460,7 @@ class CardTabelaSerializer(serializers.ModelSerializer):
             'prioridade', 'prioridade_display', 'solicitante_id', 'solicitante_nome',
             'contato_id', 'contato_nome', 'contato_setor', 'responsavel', 'responsavel_name',
             'created_at', 'data_inicio', 'data_fim', 'finalizado_em',
-            'data_inicio_prevista', 'data_fim_prevista', 'prazo_solicitante',
+            'data_inicio_prevista', 'data_fim_prevista', 'prazo_solicitante', 'td',
         ]
         read_only_fields = fields
 

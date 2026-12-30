@@ -49,6 +49,7 @@ O que você vê depende das suas **permissões**, não do nome do seu cargo. Car
 | **Sprints** | Criar, editar e finalizar ciclos; ver as planejadas e as encerradas |
 | **Quadro da sprint** | O trabalho do ciclo, com os **projetos como colunas**. Em **Gerenciar Projetos** se vê quem existia em cada sprint, se arquiva e desarquiva; em **Aprovações** se decidem demandas, demandas de processos (vindas do Portal), datas e reaberturas *(dez/2026, ainda não lançado)* |
 | **Capacidade** | Calendário de cada dev por dia útil, com "Livre em", as abas Backlog, Suporte, Cards dos devs e 3ª sprint, e o botão **Encaixar card** (três modos, sugestões e arrastar) *(dez/2026, ainda não lançado)* |
+| **Transformação Digital** | O funil da TD, da demanda ao ganho medido, com as abas **Visão geral**, **Iniciativas**, **Triagem**, **Bloqueios** e **Etapas e regras**. Todos veem; só quem tem a permissão de gerenciar altera *(v5.6.0)* |
 | **Cards** | Todos os cards numa tabela, com filtro por campo, ordenação, paginação e exportação em Excel e CSV; ao abrir um card, o log de mudanças (para quem pode vê-lo) e a reclassificação dos encerrados *(dez/2026, ainda não lançado)* |
 | **Projeto aberto** | Os cards do projeto, com o filtro de sprint já na sprint atual (o X mostra todas as sprints) e filtro de status, exportação, Dono e Segundo dono e o log do projeto. Alcança-se pela coluna do projeto na Sprint *(dez/2026, ainda não lançado; a tela de Projetos deixou de existir)* |
 | **Quadro do projeto** | Os cards do projeto, com as **etapas como colunas**, arrastáveis |
@@ -65,8 +66,8 @@ O que você vê depende das suas **permissões**, não do nome do seu cargo. Car
 
 ## 4. O caminho de um trabalho
 
-1. Alguém **cria uma demanda** (ou um card direto, se tiver permissão).
-2. Quem avalia **aceita** — e ela vira trabalho dentro de um projeto — ou **recusa**, e ela é arquivada sem sumir do histórico.
+1. Alguém **cria uma demanda**, com Solicitante e Contato (ou um card direto, se tiver permissão).
+2. Quem avalia **aceita** — escolhendo sprint, projeto e responsável, e ela vira um ou mais cards — ou **recusa**, e ela é arquivada sem sumir do histórico.
 3. O card anda pelas **etapas** do quadro. Ao entrar em desenvolvimento, o sistema marca o instante — é daí que sai o tempo depois.
 4. Para avançar em algumas etapas, **campos obrigatórios** precisam estar preenchidos. O sistema avisa antes, apontando qual falta. Um card **novo** exige Prioridade, Área, Tipo, **Solicitante** e **Contato**; um card **antigo** só passa a exigi-los ao ir para Em Desenvolvimento, Parado por Pendências ou Em Homologação, e fica livre em A Desenvolver, Finalizado e Inviabilizado *(dez/2026, ainda não lançado)*. Mover um card para **Inviabilizado** exige escrever o motivo.
 5. Se travar, marque **pendência e escreva o motivo**. É esse texto que aparece na reunião diária.
@@ -117,6 +118,9 @@ O que você vê depende das suas **permissões**, não do nome do seu cargo. Car
 - **A lista de feriados cadastrados hoje tem três datas:** 6 de janeiro (Dia de Santos Reis), 3 de outubro (Protomártires de Uruaçu e Cunhaú, estadual do RN) e 21 de novembro (Nossa Senhora da Apresentação, padroeira de Natal). **Recessos da empresa não estão lá** — se houver, alguém precisa cadastrar.
 - **A tela se ajusta à largura do monitor.** Em 2560px ou mais ela fica exatamente como foi desenhada; em 1600px tudo — fonte, botões, espaçamento — fica em 85% do tamanho, como um zoom de 85% do navegador; entre os dois a redução é gradual, e abaixo de 1600 (notebook) fica nos 85%. Nessa faixa o **Ctrl + do navegador amplia menos do que o normal**, porque o zoom estreita a janela e a tela encolhe junto. Os gráficos das Métricas não encolhem por dentro: em 1600 o texto dos eixos fica proporcionalmente maior que o resto.
 - Depois de uma atualização, uma máquina pode ficar com um pedaço da versão antiga. Fechar e reabrir o navegador resolve.
+
+- **Na Transformação Digital, as etapas Passagem para Dev e Em Desenvolvimento andam sozinhas**, seguindo os cards dos devs vinculados. Se o card parou ali, confira se há card vinculado, bloqueio ou demanda sem resposta. Os lembretes da TD chegam pelo sino, uma vez por situação: não avisam de novo no dia seguinte.
+- **Não anexe dados de clientes aos cards da TD.** DDO, PRD e amostras entram por link: anexo abre para quem tiver o endereço.
 
 ## 8. Dados e privacidade
 

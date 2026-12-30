@@ -53,6 +53,10 @@ def check_card_deadlines():
         data_fim__isnull=False,
         sprint__finalizada=False,
     ).exclude(
+        # A TD não usa Prazo de Entrega; o que sobrar de antes da migração
+        # viraria um aviso de atraso por dia, para sempre.
+        projeto__fluxo='transformacao_digital',
+    ).exclude(
         status__in=['finalizado', 'inviabilizado']
     ).select_related('responsavel', 'projeto', 'projeto__gerente_atribuido')
     

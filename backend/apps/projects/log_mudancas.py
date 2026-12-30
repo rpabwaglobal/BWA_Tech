@@ -17,6 +17,8 @@ import json
 
 from django.utils import timezone
 
+from apps.transformacao.etapas import ROTULOS as ROTULOS_DA_TD
+
 from .models import CardMudanca, CardMudancaAcao, CardMudancaTipoData
 
 # campo lógico -> (rótulo, campos do model que ele cobre, tipo de data)
@@ -87,6 +89,8 @@ def _legivel(card, nome):
         }, ensure_ascii=False, sort_keys=True) if (
             card.complexidade_selected_items or card.complexidade_selected_development
             or card.complexidade_custom_items) else ''
+    if nome == 'status' and card.status in ROTULOS_DA_TD:
+        return ROTULOS_DA_TD[card.status]
     valor = getattr(card, nome)
     if valor is None or valor == '':
         return ''

@@ -42,6 +42,7 @@ import {
   CARD_PRIORITIES_ATUAIS, CARD_PRIORITIES_ANTIGAS, opcoesDoCampo, ehOpcaoAtual,
 } from '@/services/cardService';
 import { CamposNovosCard } from '@/components/CamposNovosCard';
+import { CardDaTD } from '@/components/transformacao/DadosDaTD';
 import { SolicitarMudancaDeData } from '@/components/SolicitarMudancaDeData';
 import { datasTravadas, impedimentoParaConcluir } from '@/lib/datasTravadas';
 import { DescricaoDoCard } from '@/components/DescricaoDoCard';
@@ -1173,7 +1174,11 @@ export default function SprintDetails() {
     const card = cards.find((c) => String(c.id) === String(cardId));
     if (!card) {
       suppressCardDeepLinkRef.current = true;
-      navigate(ROUTES.sprintPorId(sid), { replace: true });
+      // Link antigo de um card que passou a morar na TD: vai para a tela dele.
+      void cardService.getById(cardId)
+        .then((c) => (c.status.startsWith('td_') ? ROUTES.transformacaoCard(cardId) : ROUTES.sprintPorId(sid)))
+        .catch(() => ROUTES.sprintPorId(sid))
+        .then((destino) => navigate(destino, { replace: true }));
       return;
     }
     void openEditCardDialog(null, card, { skipUrlSync: true });
@@ -4049,6 +4054,8 @@ export default function SprintDetails() {
                 </select>
               </div>
             </div>
+
+            {editingCard && <CardDaTD cardId={editingCard.id} />}
 
             <CamposNovosCard
               valores={cardFormData}

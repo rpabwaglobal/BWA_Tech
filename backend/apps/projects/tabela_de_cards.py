@@ -7,6 +7,8 @@ import datetime as dt
 
 from django.db.models import Q
 
+from apps.transformacao.tabela import ORDENAVEIS_TD, filtrar_td
+
 # Filtros de igualdade: parâmetro -> campo.
 IGUAIS = {
     # Um card só: é como as telas que listam cards por outro caminho (Capacidade) abrem a linha dele.
@@ -86,19 +88,20 @@ def filtrar(queryset, params):
             queryset = queryset.filter(**{f'{campo}__gte': de})
         if ate:
             queryset = queryset.filter(**{f'{campo}__lte': ate})
-    return queryset
+    return filtrar_td(queryset, params)
 
 
 def ordenar(queryset, ordem):
     """`ordem` é uma coluna, com `-` na frente para decrescente. Fora da lista, a
     mais recente primeiro. O desempate por `-id` mantém a paginação estável."""
     campo = (ordem or '').lstrip('-')
-    if campo not in ORDENAVEIS:
+    colunas = {**ORDENAVEIS, **ORDENAVEIS_TD}
+    if campo not in colunas:
         return queryset.order_by('-created_at', '-id')
     sinal = '-' if (ordem or '').startswith('-') else ''
     # Datas vazias vão para o fim, nos dois sentidos: ordenar por prazo e abrir
     # com mil linhas sem prazo não ajuda ninguém.
     from django.db.models import F
-    expressao = F(ORDENAVEIS[campo])
+    expressao = F(colunas[campo])
     expressao = expressao.desc(nulls_last=True) if sinal else expressao.asc(nulls_last=True)
     return queryset.order_by(expressao, '-id')

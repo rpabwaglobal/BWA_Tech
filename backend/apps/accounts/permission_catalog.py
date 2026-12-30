@@ -14,6 +14,9 @@ PERMISSION_CATALOG = [
     # `manage_projects`, que vários cargos têm.
     ('manage_donos_projeto', 'Definir o Dono e o Segundo dono dos projetos', 'Projetos'),
     ('delete_projects', 'Excluir projetos', 'Projetos'),
+    # O papel "Líder TD" do PRD (RNF-03). Só ela edita e move card da TD; ler é de
+    # quem tem `view_content`.
+    ('manage_transformacao_digital', 'Gerenciar a Transformação Digital (editar, mover e configurar)', 'Projetos'),
     ('manage_kanban_config', 'Gerenciar colunas do kanban e mover cards em massa', 'Projetos'),
     ('bulk_project_actions', 'Ações em massa em projetos (arquivar/excluir)', 'Projetos'),
     ('manage_global_kanban_stages', 'Criar/editar colunas globais do kanban', 'Projetos'),

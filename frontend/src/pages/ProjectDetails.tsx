@@ -71,6 +71,7 @@ import {
 } from '@/lib/projetoAberto';
 import { exportCardsToCSV, exportCardsToXLSX } from '@/lib/exportCards';
 import { CamposNovosCard } from '@/components/CamposNovosCard';
+import { CardDaTD } from '@/components/transformacao/DadosDaTD';
 import { SolicitarMudancaDeData } from '@/components/SolicitarMudancaDeData';
 import { datasTravadas, impedimentoParaConcluir } from '@/lib/datasTravadas';
 import { DescricaoDoCard } from '@/components/DescricaoDoCard';
@@ -126,6 +127,7 @@ import { formatDate, formatDateTime, isCardAtrasado, calcularDiasTotais, calcula
 import { ATRASADO_STATUS_BADGE } from '@/lib/dueDateBadgeClasses';
 import { sprintFimDiaParaCalendario, sprintInicioDiaParaCalendario } from '@/lib/sprintFechamento';
 import { CardLogsModal } from '@/components/CardLogsModal';
+import { ehProjetoDaTD } from '@/lib/transformacao';
 import { HistoricoSprints } from '@/components/HistoricoSprints';
 import { VerCardModal } from '@/components/VerCardModal';
 import { SituacaoDoPrazo } from '@/components/SituacaoDoPrazo';
@@ -1330,6 +1332,11 @@ export default function ProjectDetails() {
       void usersPromise.catch(() => undefined);
 
       const projectData = await projectService.getById(id);
+      // A TD tem tela própria; links antigos e notificações apontam para cá.
+      if (ehProjetoDaTD(projectData)) {
+        navigate(cardId ? ROUTES.transformacaoCard(cardId) : ROUTES.transformacao, { replace: true });
+        return;
+      }
       if (filtroInicialDoProjetoRef.current !== id) {
         filtroInicialDoProjetoRef.current = id;
         const inicial = projectData.sprint ? String(projectData.sprint) : '';
@@ -3992,6 +3999,8 @@ export default function ProjectDetails() {
                 )}
               </div>
             </div>
+
+            {editingCard && <CardDaTD cardId={editingCard.id} />}
 
             <CamposNovosCard
               valores={cardFormData}

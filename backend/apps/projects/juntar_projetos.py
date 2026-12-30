@@ -23,6 +23,7 @@ RELACOES_TRATADAS = {
     'projects.ProjectKanbanStageConfig.project',
     'projects.ProjetoSprint.projeto',
     'timeline.TimelineEntry.projeto',
+    'transformacao.Iniciativa.projeto_destino',
 }
 
 
@@ -78,6 +79,12 @@ def _juntar(apps, cadastros):
         modelo('CardSprintHistorico').objects.filter(projeto_id=sai.pk).update(projeto_id=fica.pk)
         TimelineEntry.objects.filter(projeto_id=sai.pk).update(projeto_id=fica.pk)
         Notification.objects.filter(project_id=sai.pk).update(project_id=fica.pk)
+        try:
+            Iniciativa = apps.get_model('transformacao', 'Iniciativa')
+        except LookupError:
+            pass  # a migração que chama isto é anterior ao app da TD
+        else:
+            Iniciativa.objects.filter(projeto_destino_id=sai.pk).update(projeto_destino_id=fica.pk)
         Project.objects.filter(pk=sai.pk).delete()
 
     ProjetoSprint.objects.get_or_create(

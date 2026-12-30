@@ -55,6 +55,8 @@ export type Project = {
    * Monitoramento de Feedbacks).
    * Read-only; excluído de métricas e operações em massa. */
   is_system?: boolean;
+  /** Fluxo com tela própria. `transformacao_digital` = o projeto da TD; vazio = nenhum. */
+  fluxo?: string;
   /**
    * Recorte do `sprint_detail` que a API já devolve (SprintSerializer inteiro).
    * Só o que o produto pergunta a partir do projeto — tipar o objeto todo aqui

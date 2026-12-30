@@ -40,6 +40,7 @@ Dois objetivos secundários vieram junto e moldaram o produto:
 - **Métricas**: painéis de entrega, tempo e distribuição de trabalho.
 - **Geek Day**: sorteio interno com **uma única fila** para todos; quem tem `manage_geekday` escolhe quem participa. *(Mudou em dez/2026, ainda não lançado: antes havia um grupo por setor.)*
 - **Demandas e Sugestões**: fila de pedidos que ainda não são trabalho, com aceite e recusa.
+- **Transformação Digital** *(v5.6.0)*: funil próprio da TD, com 11 etapas, exigências por etapa, pontuação, bloqueios, pendências, passagem automática para os devs, indicadores e lembretes.
 - **Gestão de acesso**: usuários, cargos criados sob demanda, permissões granulares e setores.
 
 ### Fora
@@ -152,7 +153,7 @@ Na tela da sprint, as colunas vão do projeto com mais cards naquela sprint para
 
 **Gerenciar Projetos**, nos Atalhos Rápidos da sprint, tem as abas *Todos* (os projetos que existiam na sprint escolhida, inclusive os arquivados depois, marcados com "Arquivado em") e *Arquivados*, com busca por nome. Arquivar e desarquivar pedem a permissão de ações em massa em projetos; o **+ Projeto** segue a mesma regra do botão da tela. Projetos de sistema não aparecem.
 
-**Aprovações (N)**, também nos Atalhos Rápidos, aparece para quem avalia demandas, datas ou reaberturas e mostra o total pendente nas três abas. Cada pedido novo avisa no sino quem pode decidi-lo, e o clique no aviso abre o painel na aba certa. Aceitar uma demanda é escolher a sprint e o projeto, e o card vai para a sprint escolhida. Recusar pede confirmação.
+**Aprovações (N)**, também nos Atalhos Rápidos, aparece para quem avalia demandas, demandas de processos, datas ou reaberturas e mostra o total pendente nas quatro abas. Cada pedido novo avisa no sino quem pode decidi-lo, e o clique no aviso abre o painel na aba certa. Aceitar uma demanda é escolher a sprint, o projeto e o responsável, vendo quando cada dev fica livre; ela vira o primeiro card, e outros podem ser criados junto *(v5.6.0)*. Recusar pede confirmação.
 
 **Capacidade** (menu **Capacidade**, todos veem; o calendário é só leitura, e os cards das abas de baixo abrem num diálogo com os dados, o log, a troca de responsável e o atalho para o card completo). O calendário mostra um dev por linha e um dia útil por coluna: os dias da Sprint escolhida ou, sem sprint, os próximos 7 dias úteis (feriados fora). O card ocupa o intervalo da **data prevista**; se não tiver, o que está em andamento vai do início real até a data prevista ou de entrega. Em andamento (desenvolvimento, pendências, homologação) aparece cheio; a desenvolver, vazado. Cor pela prioridade. Cards do mesmo dev que se sobrepõem ficam em linhas separadas, e card com pedido de mudança de data pendente leva o selo "Mudança pendente". **Livre em** tem três estados, em ordem de prioridade: **Em atraso** (vermelho) quando o dev tem card aberto com prazo já vencido, com a contagem dos vencidos, porque card aberto não é card terminado; **uma data**, o primeiro dia útil depois do último fim entre **todos** os cards abertos do dev (não só os filtrados); e **Livre** (verde) quando não há nada aberto com data. "N sem data" conta os cards que não têm intervalo, que por isso não são desenhados nem entram nessa conta. O **período** do calendário é escolhido num seletor: semana atual (segunda a sexta), próximos 7 dias úteis (o único com setas), próximos 15 ou 30 dias corridos e sprint inteira (a escolhida no filtro Sprint ou a em andamento; a sprint sistêmica, de ~100 anos, nunca vira calendário, e nenhum calendário passa de 60 dias). **A tela abre com o filtro Sprint na sprint atual e o período em semana atual**; o filtro de Sprint recorta os cards como os demais e só define os dias no período "sprint inteira"; nos períodos maiores todos os dias aparecem de uma vez. A cor do card é a prioridade; prioridades antigas pintam como a atual mais próxima (Absoluta e Alta como Urgente, Média como Prioridade BWA, Baixa como Demais Pedidos). Filtros: Sprint, Responsável, Projeto, Área, Tipo, Prioridade e Solicitante. Só entram devs (quem executa o trabalho, por permissão) ativos; card de projeto de sistema e cópia antiga em sprint encerrada ficam de fora. Abas abaixo: **Backlog** (sem responsável, por prazo do solicitante e depois prioridade), **Suporte** (chamados abertos ou em andamento), **Cards dos devs** (sem data prevista primeiro, depois o prazo mais próximo) e **3ª sprint** (card aberto que já passou por duas sprints). O seletor de Dev vale em todas menos o Backlog. O calendário em si não grava nada.
 
@@ -192,9 +193,9 @@ Cada projeto pode ter um **Dono** e um **Segundo dono**, pessoas diferentes, def
 #### Campos novos do card *(PRD de dez/2026 — implementado, ainda não lançado)*
 
 - **Prioridade, Área e Tipo** têm listas novas (Prioridade: Urgente, Prioridade BWA, Melhoria com Ganho, Demais Pedidos; Área: RPA, Consulta, Painel, Sistema, Especialista, Automação; Tipo: 14 valores, com *Análise/Teste/Qualidade*). **Os valores antigos continuam gravados** nos cards que já existem, e **nenhum card é reclassificado automaticamente**: a API só aceita escolher valor da lista atual, e card antigo é atualizado por quem o desenvolve.
-- **Solicitante** e **Contato** vêm do Portal BWA. Solicitante tem dois grupos: *Gestão* (só "Transformação Digital", fixo — não é setor do Portal, é subdivisão interna de Tecnologia) e *Setores* (os do Portal, com nome em maiúscula só na inicial, salvo siglas como TIC e BPO). Contato é qualquer colaborador ativo do Portal. O card guarda o **identificador e o nome** escolhidos, então continua legível se o Portal mudar. O setor de sistema "Monitoramento de Feedbacks" **não aparece** na lista (ele não existe no Portal).
+- **Solicitante** e **Contato** vêm do Portal BWA. Solicitante tem dois grupos: *Gestão* (só "Transformação Digital", fixo — não é setor do Portal, é subdivisão interna de Tecnologia) e *Setores* (os do Portal, com nome em maiúscula só na inicial, salvo siglas como TIC e BPO). Contato é qualquer colaborador ativo do Portal. No formulário de card e no encaixe, o Contato vem primeiro, e **escolhê-lo preenche o Solicitante com o setor dele**; o campo continua editável, e contato sem setor não preenche nada. Abrir um card não muda o que está gravado. O card guarda o **identificador e o nome** escolhidos, então continua legível se o Portal mudar. O setor de sistema "Monitoramento de Feedbacks" **não aparece** na lista (ele não existe no Portal).
 - **Datas previstas** (início e fim; fim não pode ser antes do início — constraint no banco) e **Prazo para o Solicitante** são opcionais. O prazo só é alterado depois de salvo por quem tem `edit_prazo_solicitante` (cargo supervisor; admin recebe pelo backend). Na criação qualquer um o preenche.
-- **Quando os campos são exigidos.** Card **novo**, criado por uma pessoa: sempre. Card **existente**: só ao ser salvo numa etapa de trabalho (Em Desenvolvimento, Parado por Pendências, Em Homologação). A Desenvolver, Finalizado e Inviabilizado não exigem. **Cards de projeto de sistema** (`is_system`: fluxo de feedback, Sugestões) são isentos, porque não há uma pessoa para escolher o solicitante. A isenção segue o projeto onde o card está: ao ser levado a um projeto normal, a regra comum passa a valer.
+- **Quando os campos são exigidos.** Card **novo**, criado por uma pessoa: sempre. Card **existente**: só ao ser salvo numa etapa de trabalho (Em Desenvolvimento, Parado por Pendências, Em Homologação). A Desenvolver, Finalizado e Inviabilizado não exigem. **Cards de projeto de sistema** (`is_system`: fluxo de feedback, Suporte) são isentos, porque não há uma pessoa para escolher o solicitante. **A demanda nova é a exceção** *(v5.6.0)*: exige os cinco campos na criação, porque vira card comum no aceite. A isenção segue o projeto onde o card está: ao ser levado a um projeto normal, a regra comum passa a valer.
 - **Inviabilizar exige motivo.** Mover um card para Inviabilizado pede um motivo, que vai para o log. Em movimentação **em massa** (remover uma coluna movendo os cards, ou `kanban-config/move-cards`) o motivo é **único para o lote** e vale para todos os cards. Projeto de sistema é isento.
 
 #### Log de mudanças do card *(ainda não lançado)*
@@ -298,6 +299,39 @@ Quando um card da Gestão de Demandas de Processos envolve Tecnologia, o Portal 
 Aceitar é criar o card: escolhe-se sprint e projeto e o formulário abre preenchido com o que veio. **A demanda só passa a aceita quando o card é salvo**, e se o Portal não gravar o aceite o card também não é criado. Vale a primeira resposta, então duas pessoas não criam dois cards. Área, prioridade, responsável e datas não são presumidos. **Recusar exige justificativa**, porque quem enviou está em outro sistema e não teria como perguntar.
 
 Depois de aceita, o card de origem no Portal mostra o **status** e o **prazo** (data final prevista) do card daqui.
+
+### Transformação Digital *(v5.6.0)*
+
+A TD não trabalha em sprint: uma iniciativa leva meses. Por isso o projeto dela é **contínuo, fora de qualquer sprint**, e não aparece no quadro da sprint, no painel nem nos avisos de atraso.
+
+- **O funil:** Entrada, Triagem, Fila priorizada, Em Descoberta, Em Validação, Em Especificação, Passagem para Dev, Em Desenvolvimento, Homologação, Implantado e Valor confirmado. **Inviabilizado** é a saída, exige motivo e só reabre na Entrada.
+- **Cada etapa exige campos para sair.** Arrastar, trocar o Status ou apertar Avançar dão a mesma resposta, porque quem decide é o servidor. Pular etapas soma as exigências de todas as puladas; voltar é livre, menos para uma etapa automática que os cards dos devs já cumpriram. A lista está na aba **Etapas e regras**.
+- **A descoberta tem limite** (configurável). Com o limite atingido, ninguém sai da Fila.
+- **Pontuação** = (Valor + Urgência + Risco) ÷ Esforço × Confiança. Ela ordena a Fila e sugere a prioridade; uma prioridade trocada à mão não volta a ser sugerida. "Prioridade BWA" nunca é sugerida.
+- **Bloqueio não é etapa.** O card bloqueado fica onde está, com motivo, de quem depende e desde quando; não avança, mas pode voltar ou ser inviabilizado.
+- **Pendência** só trava a passagem para os devs, e só quando marcada como bloqueante. **Item do checklist** desconsiderado exige justificativa.
+- **Card dos devs é outro card**, ligado por vínculo. "Passagem para Dev" sai quando um vinculado começou; "Em Desenvolvimento", quando todos terminaram.
+- **Horas medidas em zero valem como medição**; vazio não vale.
+- **Todos veem; só quem tem `manage_transformacao_digital` altera.** Os outros caminhos de edição de card recusam os da TD.
+
+**A passagem para os devs:**
+
+- Confirmar a passagem **cria a demanda** em Aprovações. A TD e a Tecnologia não digitam nada de novo: o card dos devs herda descrição, solicitante, prioridade, prazo e links, e os dados de negócio são lidos do card da TD na hora, nunca copiados.
+- O **Contato** desses cards é o *Contato da TD*, escolhido uma vez em **Etapas e regras**, porque é ele quem recebe o formulário de feedback. Sem ele, ninguém passa.
+- **Passagem para Dev e Em Desenvolvimento são automáticas**: ninguém avança o card à mão a partir delas. Bloqueio e demanda sem resposta seguram o avanço; ao soltar, o card alcança os devs.
+- **Devolver exige motivo**, e o card volta para Em Especificação. O que foi **direto da Triagem** (bug, ajuste pequeno) volta para a Triagem.
+- Card dos devs **inviabilizado** não conta como começar nem segura a conclusão; só inviabilizados também não concluem.
+- **Apagar** um card dos devs vinculado registra na timeline da TD quem apagou e reavalia a etapa: se os que sobraram estão concluídos, a TD vai para Homologação. O card da TD e a demanda à espera de resposta não se apagam; as saídas são Inviabilizar e recolher.
+- Card dos devs **reaberto** com a TD em Homologação **não a faz voltar**: a timeline registra e a TD é avisada.
+- **Abrir correção**, em Homologação, cria um Bug vinculado sem passar por Aprovações, e ele não impede o Implantado.
+- Enquanto espera resposta, a demanda da TD só pode ser aceita, recusada ou recolhida; ninguém a edita nem exclui.
+
+**Acompanhamento:**
+
+- **Visão geral** é a aba de entrada, com Resumo, Valor, Fluxo e Riscos. Todo número leva aos cards que o formam. **Ganho em andamento** soma o estimado dos cards ativos; **ganho realizado** soma só as horas medidas, porque estimativa de card implantado não é resultado.
+- **Tempo por etapa** sai do percurso gravado a cada movimento. Cards que já existiam antes da tela só têm percurso da migração em diante.
+- **Revisão do ganho:** o card em Implantado sem horas medidas fica com a revisão de 30 e, depois, a de 90 dias em aberto, contadas da data de implantação.
+- **Lembretes ao Líder TD**, uma vez por dia: pendência bloqueante aberta há **mais de 7 dias**, card há **mais de 14 dias** na mesma etapa (menos em Implantado, onde o que se espera é a medição) e revisão a partir de 30 e de 90 dias. Cada situação avisa **uma vez**; se o fato muda (nova etapa, nova data), volta a valer. Card encerrado não gera lembrete.
 
 ### Score: quem pode receber nota
 

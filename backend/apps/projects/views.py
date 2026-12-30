@@ -2,8 +2,8 @@ import logging
 import os
 
 from rest_framework import viewsets, filters, status
-from rest_framework.exceptions import PermissionDenied
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 logger = logging.getLogger(__name__)
 from .historico_sprint import cards_fora_do_arquivo, q_fora_do_arquivo, apresentar_na_sprint, cards_que_seguiram, filtro_de_arquivado, historico_do_card
 from .prazo import q_entregue_atrasado
-from . import log_projeto, mudanca_de_data, tabela_de_cards
+from . import demandas, log_projeto, mudanca_de_data, tabela_de_cards
 from .models import (
     ProjetoLog,
     CardDataCampo,
@@ -63,6 +63,8 @@ from apps.accounts.models import Role
 from apps.accounts.permissions import PodeVerConteudo, HasPerm, NaoVisitanteEscreve
 from apps.accounts.scoping import checar_escrita_no_pai, scope_card_logs
 from apps.accounts.sharing import CompartilhamentoSetorMixin
+from apps.transformacao import passagem
+from apps.transformacao.etapas import FLUXO_TD
 from apps.accounts.scoping import (scope_sprints, scope_projects, scope_cards,
                                    scope_card_scores, scope_users,
                                    scope_weekly_priorities, scope_events,
@@ -150,6 +152,9 @@ def _move_project_cards_status(project, from_stage_key, to_stage_key, user=None,
             rotulos.get(to_stage_key, to_stage_key), usuario=user,
             motivo=motivo or 'Movimentação em massa de coluna',
         )
+        # Idem para a Transformação Digital, que segue os cards dos devs por signal.
+        for card in alvo:
+            passagem.ao_mudar_status(card, from_stage_key, to_stage_key, user)
     return moved
 
 
@@ -208,6 +213,25 @@ FEEDBACK_SEM_PEDIDO = (
 )
 
 
+#: A Transformação Digital tem regras de passagem e campos próprios, que só a API
+#: dela (`apps.transformacao`) conhece. A API comum LÊ esses cards, mas não escreve.
+TD_USE_A_TELA = ('Este card é da Transformação Digital. Para alterar, use a tela '
+                 'Transformação Digital.')
+
+
+TD_DEMANDA_AGUARDANDO = ('Esta demanda veio da Transformação Digital. Aceite ou recuse em '
+                         'Aprovações, ou recolha pela tela Transformação Digital.')
+
+
+def _projeto_da_td(projeto) -> bool:
+    return getattr(projeto, 'fluxo', '') == FLUXO_TD
+
+
+def _recusar_se_for_da_td(projeto):
+    if _projeto_da_td(projeto):
+        raise PermissionDenied(TD_USE_A_TELA)
+
+
 def _projeto_do_fluxo_de_feedback(projeto) -> bool:
     """True quando `projeto` é o "Monitoramento de Feedbacks".
 
@@ -219,7 +243,7 @@ def _projeto_do_fluxo_de_feedback(projeto) -> bool:
     Recebe o PROJETO, e não o card, porque na criação o card ainda não existe:
     o que se tem é o destino escolhido no payload.
     """
-    if projeto is None:
+    if projeto is None or _projeto_da_td(projeto):
         return False
     sprint = getattr(projeto, 'sprint', None)  # sprint-do-projeto: é sobre o projeto
     return bool(getattr(projeto, 'is_system', False) and getattr(sprint, 'is_system', False))
@@ -464,7 +488,9 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # divergência apareceria para todo mundo.
         # Os cards contados e listados são os DA SPRINT; o fluxo de monitoramento,
         # que mora na sprint sistêmica, vem inteiro.
-        da_sprint = Q(cards__sprint=sprint) | Q(cards__sprint__is_system=True)
+        # `fluxo=''`: numa sprint encerrada em que a TD passou, o projeto dela ainda
+        # aparece, mas com o retrato daquela época, e não com o funil de hoje.
+        da_sprint = Q(cards__sprint=sprint) | Q(cards__sprint__is_system=True, fluxo='')
         projects = scope_projects(  # fail-open enquanto flag OFF
             # Além dos projetos da sprint, vem TAMBÉM o fluxo de monitoramento
             # de feedbacks (o projeto sistêmico da sprint sistêmica). A página da
@@ -483,7 +509,9 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             Project.objects.filter(
                 (Q(pk__in=ProjetoSprint.projetos_de([sprint.pk]))
                  & filtro_de_arquivado(sprint))
-                | Q(is_system=True, sprint__is_system=True, arquivado=False),
+                # A TD também mora numa sprint sistêmica, mas tem tela própria.
+                | (Q(is_system=True, sprint__is_system=True, arquivado=False)
+                   & ~Q(fluxo=FLUXO_TD)),
             )
             .select_related('sprint')
             .prefetch_related('sprints_do_projeto__sprint')
@@ -521,7 +549,8 @@ class SprintViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # sem join novo — o `events_count` anotado acima não infla.
         cards = scope_cards(  # fail-open enquanto flag OFF
             Card.objects.filter(
-                Q(sprint=sprint) | Q(sprint__is_system=True), projeto_id__in=project_ids)
+                Q(sprint=sprint) | Q(sprint__is_system=True, projeto__fluxo=''),
+                projeto_id__in=project_ids)
             .select_related('projeto', 'sprint', 'responsavel', 'criado_por', 'score')
             .annotate(events_count=Count('events'))
             .order_by('projeto_id', 'id'),
@@ -769,6 +798,9 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 ProjectKanbanStageConfig.objects.filter(project=project, stage=stage).update(order=idx)
 
     def perform_update(self, serializer):
+        # Trocar a sprint devolveria a TD ao ciclo de sprints, com os cards junto.
+        if 'sprint' in serializer.validated_data:
+            _recusar_se_for_da_td(serializer.instance)
         antes = log_projeto.foto(serializer.instance)
         projeto = serializer.save()
         log_projeto.registrar_edicao(projeto, antes, self.request.user)
@@ -844,6 +876,7 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             )
 
         project = self.get_object()
+        _recusar_se_for_da_td(project)  # as etapas da TD são fixas
         stage_keys_order = request.data.get('stage_keys_order')
         if not isinstance(stage_keys_order, list) or not all(isinstance(k, str) for k in stage_keys_order):
             return Response({'detail': 'stage_keys_order deve ser uma lista de strings.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -868,6 +901,7 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             )
 
         project = self.get_object()
+        _recusar_se_for_da_td(project)  # as etapas da TD são fixas
 
         # A GUARDA DO QUADRO DE FLUXO AUTOMÁTICO VEM ANTES DA BIFURCAÇÃO.
         #
@@ -1031,6 +1065,7 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             )
 
         project = self.get_object()
+        _recusar_se_for_da_td(project)  # as etapas da TD são fixas
         stage_key = request.data.get('stage_key')
         move_to_key = request.data.get('move_to_key')
 
@@ -1106,6 +1141,7 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             )
 
         project = self.get_object()
+        _recusar_se_for_da_td(project)  # as etapas da TD são fixas
         # Mesma trava do PATCH de card: mover em massa também dessincronizaria
         # a coluna do `PedidoFeedback`, que é a fonte da verdade. Sem esta
         # guarda, o bloqueio card a card seria contornável por aqui.
@@ -1341,7 +1377,8 @@ class ProjectViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             return Response({'detail': 'Você não tem permissão para definir os donos do projeto.'},
                             status=status.HTTP_403_FORBIDDEN)
         project = self.get_object()
-        if project.is_system:
+        # Exceção: o dono da TD é o Líder TD, quem recebe o aviso de nova demanda.
+        if project.is_system and not _projeto_da_td(project):
             return Response({'detail': 'Projetos de sistema não têm dono.'},
                             status=status.HTTP_400_BAD_REQUEST)
 
@@ -1717,8 +1754,10 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         `get_queryset()`. O log do card continua em `log-mudancas`, que exige
         `view_card_log`.
         """
+        cards = self.get_queryset().select_related(
+            'iniciativa__responsavel_tecnico', 'iniciativa__projeto_destino')
         fila = tabela_de_cards.ordenar(
-            tabela_de_cards.filtrar(self.get_queryset(), request.query_params),
+            tabela_de_cards.filtrar(cards, request.query_params),
             request.query_params.get('ordem'))
         pagina = self.paginate_queryset(fila)
         return self.get_paginated_response(CardTabelaSerializer(pagina, many=True).data)
@@ -1804,9 +1843,23 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                 card_id=F('card_origem_pk')).values('card_origem_pk'))
         return scope_cards(queryset, self.request.user)  # fail-open enquanto flag OFF
     
+    def get_object(self):
+        """Card da TD é somente leitura por aqui. No `get_object`, e não em cada
+        rota: assim a ação que alguém criar amanhã já nasce barrada."""
+        card = super().get_object()
+        if self.request.method not in SAFE_METHODS:
+            _recusar_se_for_da_td(card.projeto)
+            # A demanda da TD só responde a aceitar e recusar: editá-la ou excluí-la por
+            # aqui deixaria o card de origem esperando uma resposta que não vem.
+            if (self.action not in ('aceitar', 'recusar')
+                    and demandas.na_fila(card) and passagem.espera_resposta(card)):
+                raise PermissionDenied(TD_DEMANDA_AGUARDANDO)
+        return card
+
     def perform_create(self, serializer):
         """Define o criado_por automaticamente ao criar um card"""
         projeto = serializer.validated_data.get('projeto')
+        _recusar_se_for_da_td(projeto)
         # O fluxo de feedback é SOMENTE LEITURA pela API. Os cards dele são
         # criados pelo gatilho de projeto entregue (apps.feedbacks.estrutura),
         # que fala com o ORM direto e não passa por aqui — então esta trava não
@@ -1829,8 +1882,7 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         else:
             card = serializer.save(criado_por=self.request.user)
         log_projeto.registrar(card.projeto, ProjetoLogAcao.CARD_CRIADO, self.request.user, card.nome)
-        if (projeto.nome.strip().lower() == self.PROJETO_DAS_DEMANDAS
-                and card.status == CardStatus.A_DESENVOLVER):
+        if (demandas.na_fila(card)):
             _avisar_painel_de_solicitacoes(card, sempre_ids=(card.criado_por_id,))
             _avisar_aprovadores(
                 card, 'manage_projects', 'demandas', 'Nova demanda para avaliar',
@@ -1919,108 +1971,54 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         return Response({'card': saida, 'empurrados': len(prop['empurrados'])},
                         status=status.HTTP_201_CREATED)
 
-    # Nome dos dois projetos sistemicos deste fluxo. Vivem aqui como constante
-    # porque o nome E o identificador: nao ha flag no card dizendo "isto e uma
-    # demanda" — a fila da tela e "cards de Sugestoes com status a_desenvolver".
-    PROJETO_DAS_DEMANDAS = 'sugestões'
-    PROJETO_DOS_DESCARTADOS = 'Projetos Descartados'
+    def _demanda_para_avaliar(self, request, verbo):
+        """A demanda e a conferência comum a aceitar e recusar.
+
+        ISTO E DO SERVIDOR, E NAO UM PATCH DO CLIENTE. Pela tela, a permissao era so
+        o botao escondido, e o backend via apenas "alguem editou um card".
+        """
+        if not request.user.has_perm('accounts.manage_projects'):
+            raise PermissionDenied(f'Você não tem permissão para {verbo} demandas.')
+        card = self.get_object()
+        # O card vem por id do cliente: quem escreve nele precisa ALCANCAR o
+        # projeto onde ele mora, e nao so ter a permissao global acima.
+        checar_escrita_no_pai(request.user, card.projeto)
+        # Impede o endpoint de virar um "encerre qualquer card" com nome simpatico.
+        if not demandas.e_projeto_das_demandas(card.projeto):
+            raise ValidationError({'detail': f'Só é possível {verbo} demandas — este card não '
+                                             'está na fila de demandas a avaliar.'})
+        return card
 
     @action(detail=True, methods=['post'], url_path='recusar')
     def recusar(self, request, pk=None):
         """Recusa uma demanda: arquiva em "Projetos Descartados" e a encerra.
 
-        POR QUE ISTO E UMA ACTION E NAO UM PATCH DO CLIENTE.
-
-        A tela ja sabia mover um card para "Projetos Descartados" sozinha, com
-        dois `cardService`, e essa versao tinha dois furos que so apareceriam em
-        producao:
-
-        1. O PROJETO NASCERIA COMUM. "Projetos Descartados" NAO EXISTE no banco
-           (conferido: zero linhas), entao a primeira recusa o criaria — e
-           `ProjectSerializer` trata `is_system` como somente leitura, de
-           proposito. O projeto nasceria contando como projeto de trabalho, e
-           toda demanda recusada viraria card aberto em relatorio e dashboard,
-           para sempre. Aqui ele nasce com a marca certa, porque quem cria e o
-           servidor.
-        2. A PERMISSAO ERA SO DA TELA. O botao ficava escondido por
-           `manage_projects` no cliente; o backend via apenas "alguem editou um
-           card". Agora a regra esta do lado que decide.
-
-        O STATUS TAMBEM MUDA, e nao so o projeto. Mover para "Projetos
-        Descartados" mantendo `a_desenvolver` deixaria a demanda recusada
-        eternamente na conta de trabalho em aberto: o dashboard so descarta um
-        projeto quando ELE e a sprint sao sistemicos, e a sprint aqui e real.
-        `inviabilizado` ja e, neste sistema, o encerramento sem entrega
-        (`CARD_STATUS_FECHADOS`) — e uma demanda recusada e exatamente isso.
-        Sem essa linha, cada recusa seria um numero a mais em todo painel.
-
-        A recusa NAO apaga nada: o card continua inteiro, com autor, descricao e
-        historico, e volta a fila movendo-o de projeto.
+        Nada e apagado: o card continua inteiro e volta a fila movendo-o de projeto.
+        `motivo` e obrigatorio quando ela veio da Transformação Digital, porque la o
+        card volta para quem vai corrigir (RF-33).
         """
-        if not request.user.has_perm('accounts.manage_projects'):
-            return Response(
-                {'detail': 'Você não tem permissão para recusar demandas.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        card = self.get_object()
-        # O card vem por id do cliente: quem escreve nele precisa ALCANCAR o
-        # projeto onde ele mora, e nao so ter a permissao global acima.
-        checar_escrita_no_pai(request.user, card.projeto)
-
-        # A ACTION SO VALE PARA DEMANDA. Esta checagem e o que impede o endpoint
-        # de virar um "encerre qualquer card" com nome simpatico.
-        projeto = card.projeto
-        if not projeto or _norm_nome_projeto(projeto.nome) != self.PROJETO_DAS_DEMANDAS:
-            return Response(
-                {'detail': 'Só é possível recusar demandas — este card não está '
-                           'na fila de demandas a avaliar.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if card.status != CardStatus.A_DESENVOLVER:
-            # Duplo clique, ou duas pessoas avaliando a mesma fila.
-            return Response(
-                {'detail': 'Esta demanda já foi avaliada.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        with transaction.atomic():
-            # O descarte acompanha a sprint da demanda, em vez de um deposito
-            # unico: e o mesmo desenho de "Sugestoes" e "Suporte", que existem
-            # uma vez por sprint, e mantem a recusa perto do ciclo em que ela
-            # aconteceu.
-            descartados = projeto_de_mesmo_nome(self.PROJETO_DOS_DESCARTADOS, projeto.sprint)  # sprint-do-projeto: o descarte fica junto
-            if descartados is not None:
-                trazer_projeto_para_sprint(descartados, projeto.sprint)  # sprint-do-projeto: idem
-            if descartados is None:
-                descartados = Project.objects.create(
-                    nome=self.PROJETO_DOS_DESCARTADOS,
-                    descricao='Demandas recusadas na avaliação.',
-                    sprint=projeto.sprint,  # sprint-do-projeto: o descarte nasce onde a demanda esta
-                    setor=projeto.setor,
-                    is_system=True,
-                )
-            elif not descartados.is_system:
-                # A REPLICACAO DE SPRINT NAO CARREGA `is_system` (conferido:
-                # "Sugestoes" e "Suporte" chegam marcados ate a sprint 10 e
-                # desmarcados da 11 em diante). Sem esta linha, a copia feita na
-                # virada voltaria a contar como projeto de trabalho e a recusa
-                # tornaria a poluir os numeros — o defeito que esta action
-                # existe para nao ter.
-                descartados.is_system = True
-                descartados.save(update_fields=['is_system', 'updated_at'])
-
-            card.projeto = descartados
-            card.status = CardStatus.INVIABILIZADO
-            card.save(update_fields=['projeto', 'status', 'updated_at'])
-
-        # A fila da tela e derivada de cards, mas o painel de Demandas /
-        # Solicitacoes e UM so e recarrega inteiro no mesmo evento — o mesmo
-        # aviso que as filas de data e de reabertura usam.
+        card = self._demanda_para_avaliar(request, 'recusar')
+        card = demandas.recusar(card, request.user, str(request.data.get('motivo') or '').strip())
+        # O painel de Demandas / Solicitacoes e UM so e recarrega inteiro no mesmo
+        # evento — o mesmo aviso que as filas de data e de reabertura usam.
         _avisar_painel_de_solicitacoes(card, sempre_ids=(card.criado_por_id,))
+        return Response(self.get_serializer(card).data)
 
-        serializer = self.get_serializer(card)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+    @action(detail=True, methods=['post'], url_path='aceitar')
+    def aceitar(self, request, pk=None):
+        """Aceita uma demanda: `{sprint, cards: [{nome, projeto, responsavel}]}`.
+
+        A propria demanda vira o primeiro card; os demais nascem com os dados dela.
+        """
+        card = self._demanda_para_avaliar(request, 'aceitar')
+        s = demandas.AceiteSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        for item in s.validated_data['cards']:
+            checar_escrita_no_pai(request.user, item['projeto'])
+        cards = demandas.aceitar(
+            card, s.validated_data['sprint'], s.validated_data['cards'], request.user)
+        _avisar_painel_de_solicitacoes(cards[0], sempre_ids=(cards[0].criado_por_id,))
+        return Response(self.get_serializer(cards, many=True).data)
 
     @action(detail=False, methods=['get'], url_path='metrics', permission_classes=[HasPerm('view_metrics')])
     def metrics(self, request):
@@ -2105,6 +2103,11 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
         # frontend usa a resposta para confirmar o arraste.
         card.refresh_from_db()
         return Response(self.get_serializer(card).data)
+
+    def perform_update(self, serializer):
+        # O outro lado da trava do `get_object`: levar um card comum PARA a TD.
+        _recusar_se_for_da_td(serializer.validated_data.get('projeto'))
+        super().perform_update(serializer)
 
     def update(self, request, *args, **kwargs):
         """Permite atualização apenas se o usuário for o criador ou tiver a
@@ -2205,7 +2208,13 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
                     )
 
         return super().destroy(request, *args, **kwargs)
-    
+
+    def perform_destroy(self, instance):
+        # Quem apagou vai para a timeline do card da TD vinculado. Aqui, e não no
+        # `destroy`: o `super().destroy` busca o card de novo, e é outro objeto.
+        instance._request_user = self.request.user
+        super().perform_destroy(instance)
+
     @action(detail=False, methods=['get'], url_path='priorities_view', permission_classes=[HasPerm('view_metrics')])
     def priorities_view(self, request):
         """Retorna usuários com seus cards em desenvolvimento para a página de Prioridades"""
@@ -3235,6 +3244,7 @@ class CardDueDateChangeRequestViewSet(viewsets.ModelViewSet):
             raise ValidationError({'card': 'Card é obrigatório.'})
 
         card = Card.objects.select_related('sprint', 'projeto').get(pk=card.pk)
+        _recusar_se_for_da_td(card.projeto)
 
         # Pedir reajuste de prazo é abrir um registro dentro do card, e o card
         # vem por id do cliente. A checagem de `responsavel` abaixo já cobre
@@ -3505,7 +3515,8 @@ class CardReopenRequestViewSet(viewsets.ModelViewSet):
         if not card:
             raise ValidationError({'card': 'Card é obrigatório.'})
 
-        card = Card.objects.select_related('sprint').get(pk=card.pk)
+        card = Card.objects.select_related('sprint', 'projeto').get(pk=card.pk)
+        _recusar_se_for_da_td(card.projeto)
 
         # Pedir reabertura é abrir um registro DENTRO do card, e o card vem por
         # id do cliente. A checagem de `responsavel` logo abaixo cobre quase
@@ -4228,6 +4239,8 @@ class CardAnexoViewSet(viewsets.GenericViewSet):
         """True se o usuário pode anexar/remover neste card. Card travado
         (finalizado/inviabilizado/sprint fechada) exige a permissão
         `manage_locked_card_attachments`."""
+        if _projeto_da_td(card.projeto):
+            return request.user.has_perm('accounts.manage_transformacao_digital')
         if not _card_edicao_restrita(card):
             return True
         return request.user.has_perm('accounts.manage_locked_card_attachments')

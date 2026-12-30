@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
@@ -27,6 +28,10 @@ import Layout from './components/layout/Layout';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { ROUTES } from './routes';
 import { hasPermission } from './lib/permissions';
+
+// Baixada só quando alguém abre: com ela no arquivo principal, ele passa dos 2 MiB que o
+// PWA aceita guardar, e o build de produção FALHA. A próxima tela grande vem para cá também.
+const TransformacaoDigital = lazy(() => import('./pages/TransformacaoDigital'));
 
 function LegacyProjectToProjeto() {
   const { id } = useParams();
@@ -223,6 +228,13 @@ function AppRoutes() {
         <Route path={ROUTES.capacidade.replace(/^\//, '')} element={
             <PermissionRoute codename="view_content">
               <Capacidade />
+            </PermissionRoute>
+          } />
+        <Route path={ROUTES.transformacao.replace(/^\//, '')} element={
+            <PermissionRoute codename="view_content">
+              <Suspense fallback={<p className="p-6 text-sm text-[var(--color-muted-foreground)]">Carregando…</p>}>
+                <TransformacaoDigital />
+              </Suspense>
             </PermissionRoute>
           } />
         {/* A tela de Projetos saiu (PRD RF9): o que ela fazia está na Sprint. */}

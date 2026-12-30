@@ -11,7 +11,9 @@ import type { Project } from '@/services/projectService';
  * A identidade é a mesma que o backend usa no seed: é o projeto SISTÊMICO
  * pendurado na sprint SISTÊMICA. Nenhum dos outros projetos sistêmicos
  * (Suporte, Sugestões, Projetos Descartados) mora numa sprint sistêmica, então
- * o par de flags é único.
+ * o par de flags é único. A exceção é a Transformação Digital, que também mora
+ * numa sprint sistêmica (só dela) e se identifica por `fluxo`: por isso as
+ * funções abaixo exigem `fluxo` vazio.
  *
  * POR QUE O PAR, E NÃO SÓ `sprint_detail.is_system`: um projeto criado à mão
  * dentro da sprint sistêmica (não deveria acontecer, mas a API permite) não é o
@@ -20,9 +22,9 @@ import type { Project } from '@/services/projectService';
  * é o único caminho, e ele já traz `sprint_detail` pronto no mesmo payload.
  */
 export function isProjetoMonitoramento(
-  projeto: Pick<Project, 'is_system' | 'sprint_detail'> | null | undefined,
+  projeto: Pick<Project, 'is_system' | 'sprint_detail' | 'fluxo'> | null | undefined,
 ): boolean {
-  return !!projeto?.is_system && !!projeto?.sprint_detail?.is_system;
+  return !projeto?.fluxo && !!projeto?.is_system && !!projeto?.sprint_detail?.is_system;
 }
 
 /** Acha o projeto de monitoramento numa lista já carregada. `null` se não existir. */
@@ -44,9 +46,9 @@ export function acharProjetoMonitoramento(projetos: Project[]): Project | null {
  * edição óbvia aqui e não uma renomeação silenciosa espalhada pelas telas.
  */
 export function ehFluxoAutomatico(
-  projeto: Pick<Project, 'is_system' | 'sprint_detail'> | null | undefined,
+  projeto: Pick<Project, 'is_system' | 'sprint_detail' | 'fluxo'> | null | undefined,
 ): boolean {
-  return !!projeto?.is_system && !!projeto?.sprint_detail?.is_system;
+  return !projeto?.fluxo && !!projeto?.is_system && !!projeto?.sprint_detail?.is_system;
 }
 
 /** Lista os fluxos automáticos presentes numa lista de projetos já carregada. */

@@ -573,8 +573,15 @@ export const cardService = {
    * um projeto comum e passaria a contar como trabalho em aberto em relatório e
    * dashboard. A regra de quem pode recusar também mora lá.
    */
-  async recusarDemanda(id: string): Promise<Card> {
-    const response = await api.post(`/cards/${id}/recusar/`);
+  async recusarDemanda(id: string, motivo = ''): Promise<Card> {
+    const response = await api.post(`/cards/${id}/recusar/`, { motivo });
+    return response.data;
+  },
+  /** A própria demanda vira o primeiro card; os outros nascem com os dados dela. */
+  async aceitarDemanda(id: string, corpo: {
+    sprint: string; cards: { nome: string; projeto: string; responsavel: string | null }[];
+  }): Promise<Card[]> {
+    const response = await api.post(`/cards/${id}/aceitar/`, corpo);
     return response.data;
   },
 };

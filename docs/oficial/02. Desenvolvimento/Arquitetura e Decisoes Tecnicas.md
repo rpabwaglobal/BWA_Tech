@@ -32,6 +32,7 @@ BWA_Tech/
 │       ├── formularios/   proxy do portal de chamados + disjuntor
 │       ├── reports/       geração de relatórios
 │       ├── geekday/       sorteio interno
+│       ├── transformacao/ o funil da Transformação Digital
 │       ├── suggestions/   sugestões
 │       ├── teams/         times
 │       └── timeline/      linha do tempo
@@ -176,9 +177,27 @@ Prioridade, Área e Tipo ganharam listas novas, mas **os cards antigos guardam v
 
 `ProjetoLog` (migração 0084), uma linha por fato: criação, edição de um campo do cadastro, arquivamento, desarquivamento, card criado e troca de Dono ou Segundo dono. Como o log do card, guarda número e **nome** do projeto e de quem agiu, sem `ForeignKey`, e a instância recusa `save` de linha existente e `delete`. **Diferenças em relação ao do card, e o limite que isso deixa:** a imutabilidade é só em Python (sem gatilho no Postgres), então `UPDATE` em SQL cru passa; e a captura é **escrita à mão** nos pontos que o usuário percebe (`log_projeto.registrar`, chamado em `ProjectViewSet` e em `CardViewSet.perform_create`), não por signal, porque a virada de sprint e a junção de cadastros mexem no projeto sem serem "edição". Consequência: **card criado por caminho que não passa por `CardViewSet` (virada, fluxo de feedback, suporte) não entra no log**, e `bulk_archive` registra por projeto efetivamente arquivado. Rota: `GET /api/projects/<id>/log/`, com o recorte de setor do `get_object()`; devolve até 500 linhas.
 
+### Transformação Digital: um card comum mais uma ficha *(v5.6.0)*
+
+A iniciativa é um `Card` (timeline, anexos, contato, prioridade e tela Cards vêm de graça) com uma `Iniciativa` 1:1 no app `transformacao`, onde ficam os campos de negócio. Pendências, respostas do checklist e vínculos com cards dos devs são tabelas próprias.
+
+- **`Project.fluxo`** (migração `projects/0086`) marca o projeto da TD. É por ele, e nunca pelo nome, que o resto do sistema o reconhece.
+- **As etapas são `Card.status` com prefixo `td_`.** Status é comparado como texto em métricas, relatórios e feedback; uma etapa chamada `em_desenvolvimento` entraria nas contas dos devs. `inviabilizado` é a exceção, por ter o mesmo sentido nos dois lados.
+- **O projeto mora numa sprint sistêmica**, porque projeto exige sprint. As leituras por sprint, a virada e o painel não a consideram.
+- **`regras.avaliar` é o único lugar que decide** se um card muda de etapa. A tela mostra o que ele responde, e `servicos.mover` pergunta a ele antes de gravar. O movimento trava a linha da configuração antes de contar as vagas da descoberta, senão dois pedidos simultâneos passariam do limite.
+- **A API comum de cards recusa escrita em card da TD** (`_recusar_se_for_da_td`), até para admin: por ela o card pularia as exigências. Anexos continuam na rota comum, com a permissão da TD.
+- **`passagem.py` é a ponte com os devs.** A demanda é um card comum em "Sugestões", ligado por `Passagem` (uma `aguardando` por iniciativa, garantida por constraint). Aceita, ela mesma vira o primeiro card dos devs. A fila de demandas em si mora em `projects/demandas.py`, e vale para as que não são da TD.
+- **O avanço automático é um `post_save` do `Card`** (`transformacao/signals.py`), no mesmo momento da mudança. `sincronizar` relê a condição inteira, em vez de reagir ao evento. Quem usa `.update()` no status de card **tem de chamar `passagem.ao_mudar_status`**, como faz `_move_project_cards_status`.
+- **Roda num savepoint e engole a própria falha** (com log): defeito na TD não pode impedir o dev de mover um card.
+- **Ordem das travas:** sempre o card da TD antes da demanda, no aceite, na recusa e ao recolher. Trocar a ordem num deles abre um deadlock.
+- **`EtapaPercorrida`** guarda cada permanência numa etapa, com no máximo uma aberta por card. É dela que sai o tempo por etapa: a timeline é texto e não serve de conta. Quem mudar a etapa fora de `servicos.mudar_etapa` tem de chamar `entrar_na_etapa`.
+- **Os lembretes são uma tarefa do beat** (`apps/transformacao/tasks.py`, todo dia às 8h05). A repetição é barrada por índice único em `Lembrete` (card + chave), e a chave leva o fato que gerou o aviso: rodar duas vezes não duplica. Os prazos ficam em `regras.PRAZOS`, e a tela os recebe pela configuração.
+- **Os indicadores são calculados na tela** (`src/lib/visaoGeral.ts`), sobre a mesma lista que o quadro já baixou. Não há rota de resumo, então número e lista não têm como divergir.
+- No frontend, cada campo do card grava sozinho e as gravações saem **uma por vez**: cada resposta traz o card inteiro, e duas em paralelo poderiam chegar trocadas.
+
 ## 5. API
 
-32 permissões no catálogo (30 até a v2.10.1, mais `edit_prazo_solicitante` e `view_card_log`, ainda não lançadas), e o piso de leitura é `view_content`. As rotas seguem o padrão DRF (ViewSet + `@action`), com as classes de permissão declaradas por viewset.
+33 permissões no catálogo (30 até a v2.10.1, mais `edit_prazo_solicitante`, `view_card_log` e, na v5.6.0, `manage_transformacao_digital`), e o piso de leitura é `view_content`. As rotas seguem o padrão DRF (ViewSet + `@action`), com as classes de permissão declaradas por viewset.
 
 **Uma armadilha do DRF que o código tropeça em cinco lugares:** `permission_classes` numa `@action` **substitui** a lista da classe, não soma. Cinco endpoints declaram apenas `view_metrics` e, com isso, deixam de aplicar o piso de leitura — `view_metrics` sozinha basta para eles. Está listado nas dívidas.
 
@@ -218,6 +237,20 @@ Com `incluir_passagens=1` a lista é o quadro de UM projeto, e vale: **sem `?spr
 - `GET /api/users/` passou a informar `executa_o_trabalho` (participa e não supervisiona as prioridades).
 - `PATCH /api/cards/<id>/` aceita `motivo_inviabilizacao` (só escrita; não é coluna do card) e o exige ao mudar o status para Inviabilizado.
 - `GET /api/projects/?resumo=true&sprint=<id>` passou a aceitar `page_size=200` pelo cliente: o modal "Criar card" busca só as sprints e, depois, só os projetos da sprint escolhida (antes baixava os 195 projetos, ~10 idas ao servidor).
+
+### Rotas da Transformação Digital *(v5.6.0)*
+
+Sob `/api/td/`. Leitura com `view_content`; escrita com `manage_transformacao_digital`.
+
+- `configuracao/`, `checklist-itens/` e `checklist-itens/<id>/` — limite da descoberta, sistemas e checklist. A configuração também traz etapas, exigências e opções: a tela não tem cópia delas.
+- `iniciativas/` e `iniciativas/<id>/` — lista, criação e edição de campos. Não há paginação: o quadro mostra o funil inteiro.
+- `iniciativas/<id>/mover/` — **409** com a avaliação quando falta algo; **200 com `confirmar` e `conferencia`** antes de passar para os devs (repita com `confirmado: true`); `direto: true` envia da triagem aos devs; **200 com a iniciativa** quando moveu.
+- `iniciativas/<id>/bloqueio/`, `pendencias/`, `checklist/` e `vinculos/`.
+- `iniciativas/<id>/correcao/` — abre um Bug vinculado, só em Homologação.
+- `GET /api/td/origem/?cards=1,2` — de que card da TD vêm estes cards, com os dados de negócio. Card sem origem fica fora da resposta.
+- `POST /api/cards/<id>/aceitar/` — `{sprint, cards: [{nome, projeto, responsavel}]}`, para qualquer demanda; exige `manage_projects`. O antigo aceite por `PATCH` ainda funciona em demanda comum, e responde **403** na da TD.
+- `POST /api/cards/<id>/recusar/` — aceita `motivo`, obrigatório na demanda da TD.
+- `GET /api/cards/tabela/` aceita filtros `td_*` e devolve `td` em cada linha (`null` fora da TD).
 
 ### Cache HTTP no pacote da sprint
 
@@ -277,6 +310,10 @@ Solicitante (31 setores, ~3 s) e Contato (632 colaboradores em 4 páginas de 200
 
 ## 9. Frontend: as decisões que se repetem
 
+### O tema escuro é a classe `.dark`, não o Windows
+
+O Tailwind 4 liga `dark:` à preferência do sistema operacional por padrão, e o app troca de tema por classe. Sem o `@custom-variant dark` do `src/index.css`, os arquivos que usam `dark:` (33 em dez/2026) seguiam o Windows, e o app claro numa máquina escura misturava as duas paletas. **Não remova essa linha** *(v5.6.0)*.
+
 ### Animações são um sistema, não avulsas
 
 Todas vivem em `index.css`, como classes CSS puras — **não há utilitário `animate-*` próprio do Tailwind**. Escrever `animate-fade-in` não produz nada.
@@ -304,7 +341,7 @@ Há ainda um limite de 400 ms como rede: se a animação não rodar por qualquer
 
 ### Altura de uma tela
 
-Telas que rolam por dentro (quadros, colunas) usam o mesmo idioma: `h-[calc(100vh-64px-64px)]` — o desconto é o cabeçalho mais o respiro vertical do conteúdo. O px dentro da classe vira rem no build (ver *Escala*), então o desconto acompanha o cabeçalho em qualquer monitor; num `style` inline, escreva direto em rem. Seis telas usam isso hoje; foi preferido a uma abstração nova justamente por já existir.
+Telas que rolam por dentro (quadros, colunas) usam o mesmo idioma: `h-[calc(100vh-64px-64px)]` — o desconto é o cabeçalho mais o respiro vertical do conteúdo. O px dentro da classe vira rem no build (ver *Escala*), então o desconto acompanha o cabeçalho em qualquer monitor; num `style` inline, escreva direto em rem. Sete telas usam isso hoje (a última, o quadro da Transformação Digital); foi preferido a uma abstração nova justamente por já existir.
 
 **E não é preferência de estilo: `flex-1 min-h-0` NÃO funciona aqui.** O `Layout` usa `min-h-screen`, que é um *mínimo* — a cadeia cresce com o conteúdo, então `flex-1` nunca ganha um teto e a página rola em vez do quadro. Somando, `TelaComCarregamento` põe a `className` num div interno, atrás de um `pagina-entra relative` sem flex, o que quebra a cadeia de novo. A altura cravada é o que independe dos dois. A tela de Score foi a última a descobrir isso, tentando o caminho do flex primeiro.
 

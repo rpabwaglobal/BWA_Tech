@@ -256,7 +256,8 @@ def apresentar_na_sprint(projetos, sprint):
     for projeto in projetos:
         # O de monitoramento de feedback viaja junto sem ser de sprint nenhuma:
         # segue com a sprint sistêmica dele, e com todos os cards.
-        if projeto.is_system and projeto.sprint and projeto.sprint.is_system:  # sprint-do-projeto: e o proprio projeto
+        # A TD não: numa sprint encerrada ela aparece como qualquer projeto que passou.
+        if not projeto.fluxo and projeto.is_system and projeto.sprint and projeto.sprint.is_system:  # sprint-do-projeto: e o proprio projeto
             continue
         projeto.sprint_vista = sprint.pk
         registro = registros.get(projeto.pk)

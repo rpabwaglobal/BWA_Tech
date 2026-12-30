@@ -29,6 +29,7 @@ from apps.accounts.models import UserSetor
 # `Role` deixou de ser importado aqui: a comparação com role='admin' era parte
 # da consulta feita à mão que agora vive em `usuarios_com_perm_qs`.
 from apps.accounts.permissions import usuarios_com_perm_qs
+from apps.transformacao.etapas import com_rotulos_da_td
 
 User = get_user_model()
 
@@ -266,7 +267,9 @@ def card_created_or_updated(sender, instance, created, **kwargs):
         elif hasattr(_thread_locals, 'user'):
             usuario = _thread_locals.user
 
-        if getattr(instance, '_from_sprint_replication', False):
+        # `_log_proprio`: quem cria escreve a própria linha e avisa quem precisa (TD).
+        if (getattr(instance, '_from_sprint_replication', False)
+                or getattr(instance, '_log_proprio', False)):
             return
         
         # Mapeamento de valores para labels
@@ -463,6 +466,7 @@ def card_created_or_updated(sender, instance, created, **kwargs):
                 'finalizado': 'Concluído',
                 'inviabilizado': 'Inviabilizado',
             }
+            status_labels = com_rotulos_da_td(status_labels)
             old_label = status_labels.get(old_status, old_status)
             new_label = status_labels.get(instance.status, instance.status)
             
@@ -495,6 +499,10 @@ def card_created_or_updated(sender, instance, created, **kwargs):
             actor = getattr(instance, '_request_user', None)
             actor_user_id = actor.id if actor else None
             broadcast_card_moved(instance, old_status, instance.status, actor_user_id)
+        elif getattr(instance, '_log_proprio', False):
+            # Quem salvou já escreveu a linha da timeline, com campos que o card
+            # não conhece (TD). Outra aqui repetiria metade da mesma mudança.
+            pass
         else:
             # Card atualizado (sem mudança de status) - detectar campos alterados
             changes = []

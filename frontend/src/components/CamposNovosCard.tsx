@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { FilterSelect } from '@/components/ui/filter-select';
 import { cn } from '@/lib/utils';
 import type { ValoresCamposNovos } from '@/lib/camposNovos';
+import { solicitanteDoContato } from '@/lib/setorDoContato';
 import {
   portalCatalogoService,
   type ContatoOpcao,
@@ -14,7 +15,7 @@ import {
 /**
  * Os campos que o RF1 (PRD de dez/2026) acrescenta ao card, exceto Prioridade,
  * Área e Tipo, que continuam nos selects de cada tela só com as opções novas:
- * Solicitante, Contato, as duas datas previstas e o Prazo para o Solicitante.
+ * Contato, Solicitante, as duas datas previstas e o Prazo para o Solicitante.
  *
  * Mora aqui para o formulário de card da Sprint e o do Projeto não divergirem.
  * Obrigatoriedade é decidida por QUEM CHAMA (`exige`): a regra depende da coluna
@@ -92,6 +93,31 @@ export function CamposNovosCard({
     };
   }, []);
 
+  // Contato escolhido antes de a lista de solicitantes chegar: o setor dele espera aqui.
+  // Guarda de quem é, para não preencher outro card aberto nesse meio-tempo.
+  const aguardando = useRef<ContatoOpcao | null>(null);
+
+  // Só a ESCOLHA preenche o Solicitante. Abrir um card não passa por aqui, então o que
+  // está gravado fica; e depois de preenchido ele continua editável.
+  const escolherContato = (c: ContatoOpcao | null) => {
+    const setor = c && solicitantes ? solicitanteDoContato(c.setor, solicitantes.setores) : '';
+    aguardando.current = solicitantes ? null : c;
+    onChange({
+      contato_id: c?.id ?? '',
+      contato_nome: c?.nome ?? '',
+      contato_setor: c?.setor ?? '',
+      ...(setor && { solicitante_id: setor }),
+    });
+  };
+
+  useEffect(() => {
+    const c = aguardando.current;
+    if (!solicitantes || !c) return;
+    aguardando.current = null;
+    const setor = solicitanteDoContato(c.setor, solicitantes.setores);
+    if (setor && c.id === valores.contato_id) onChange({ solicitante_id: setor });
+  }, [solicitantes, valores.contato_id, onChange]);
+
   const opcoesSolicitante = [
     ...(solicitantes?.gestao ?? []).map((o) => ({ value: o.id, label: o.nome, group: 'Gestão' })),
     ...(solicitantes?.setores ?? []).map((o) => ({ value: o.id, label: o.nome, group: 'Setores' })),
@@ -102,6 +128,22 @@ export function CamposNovosCard({
   return (
     <div className="space-y-[16px]">
       <div className="grid grid-cols-2 gap-[16px]">
+        <div className="space-y-[8px]">
+          <Label>
+            Contato
+            {exige && <Marca falta={!valores.contato_id} />}
+          </Label>
+          <div className={anel(piscarFaltantes && exige && !valores.contato_id)}>
+            <SeletorDeContato
+              valor={valores}
+              onEscolher={escolherContato}
+              desabilitado={desabilitado}
+              limpavel={!exige}
+            />
+          </div>
+          <Erro texto={erros?.contato_id} />
+        </div>
+
         <div className="space-y-[8px]">
           <Label>
             Solicitante
@@ -129,28 +171,6 @@ export function CamposNovosCard({
               O Portal está fora do ar; esta é a última lista guardada.
             </p>
           )}
-        </div>
-
-        <div className="space-y-[8px]">
-          <Label>
-            Contato
-            {exige && <Marca falta={!valores.contato_id} />}
-          </Label>
-          <div className={anel(piscarFaltantes && exige && !valores.contato_id)}>
-            <SeletorDeContato
-              valor={valores}
-              onEscolher={(c) =>
-                onChange({
-                  contato_id: c?.id ?? '',
-                  contato_nome: c?.nome ?? '',
-                  contato_setor: c?.setor ?? '',
-                })
-              }
-              desabilitado={desabilitado}
-              limpavel={!exige}
-            />
-          </div>
-          <Erro texto={erros?.contato_id} />
         </div>
       </div>
 
@@ -210,7 +230,7 @@ export function CamposNovosCard({
  * curto, e a lista mostra "nome · setor". O contato já salvo é exibido pelo nome
  * guardado no card, então o campo continua legível com o Portal fora do ar.
  */
-function SeletorDeContato({
+export function SeletorDeContato({
   valor,
   onEscolher,
   desabilitado,

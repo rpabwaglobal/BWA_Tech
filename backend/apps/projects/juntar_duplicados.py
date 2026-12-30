@@ -95,6 +95,9 @@ def juntar(base_pk, duplicado_pk, executar=False):
                                    descricao=texto, usuario=None)
             # O aviso "Card Deletado" iria para o dev e para o gerente de um card que continua
             # existindo com o mesmo nome. O sinal respeita esta marca.
+            # O vínculo com a Transformação Digital segue com o card que fica.
+            dup.vinculos_td.exclude(
+                iniciativa__in=base.vinculos_td.values('iniciativa')).update(card=base)
             dup._juncao_de_duplicado = True
             dup.delete()
     return {'base': base, 'duplicado': dup, 'texto': texto}

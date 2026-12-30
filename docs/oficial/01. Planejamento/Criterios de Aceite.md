@@ -46,7 +46,7 @@
 - [ ] Em **Gerenciar Projetos**, a sprint passada lista também o projeto arquivado depois dela, com "Arquivado em"; a aba *Arquivados* não depende da sprint; a busca ignora acento. *(Coberto o filtro: `projetoSprint.test.ts`; a tela é manual.)*
 - [ ] Demanda, mudança de data e reabertura novas avisam no sino quem pode decidir, e não quem pediu. *(Coberto: `tests_aprovacoes`; o clique no aviso é manual.)*
 - [ ] A demanda aceita vai para a sprint escolhida, mesmo que o projeto esteja em outra. *(Coberto: `tests_aprovacoes`.)*
-- [ ] O botão **Aprovações (N)** soma as três abas e só aparece para quem avalia alguma. *(Manual.)*
+- [ ] O botão **Aprovações (N)** soma as quatro abas e só aparece para quem avalia alguma. *(Manual.)*
 - [ ] Data já salva (início, prazo de entrega, início e fim previstos) não muda por edição direta, nem pela API; o primeiro preenchimento é livre; voltar o card para A Desenvolver continua limpando o início; projeto de sistema não trava. *(Coberto: `tests_datas_travadas`; o cadeado na tela é manual.)*
 - [ ] Pedido de mudança de data de quem aprova vale na hora e o log diz "Automático"; o dos demais fica pendente, o card mantém a data e mostra "Mudança pendente". *(Coberto: `tests_datas_travadas`; o selo é manual.)*
 - [ ] Recusar exige motivo, que fica na solicitação e no log; aprovar mostra o Prazo para o Solicitante e avisa se a nova data de fim passa dele. *(Coberto no servidor: `tests_datas_travadas`; o aviso na tela é manual.)*
@@ -128,11 +128,12 @@
 - [ ] Card **antigo** (valores legados, sem solicitante) salva normalmente em A Desenvolver, Finalizado e Inviabilizado, e é **recusado** ao ir para Em Desenvolvimento, Parado por Pendências ou Em Homologação. Nenhum card é alterado sozinho. *(Coberto: `tests_campos_novos`.)*
 - [ ] Mudar o Prazo para o Solicitante de um card existente sem `edit_prazo_solicitante` devolve 400; reenviar o mesmo valor não conta como mudança. Um cargo inventado, com a permissão, consegue alterar. *(Coberto: `tests_campos_novos`.)*
 - [ ] Arrastar um card antigo para uma etapa de trabalho abre o aviso "Falta(m) dado(s)" listando só os campos novos; **X, Esc e clique fora cancelam** e o card fica onde estava; "Preencher agora" abre o formulário. *(Manual.)*
-- [ ] Na Sprint, visão **Por status**: arrastar um card para uma etapa que o projeto dele não tem mostra o aviso e o card fica onde estava; Parado por Pendências e Inviabilizado pedem o motivo; Finalizado pede confirmação; card com dado faltando não se move e o aviso lista o que falta; card finalizado, inviabilizado ou de sprint finalizada não arrasta. *(Decisão coberta por `lib/arrastoPorStatus.test.ts`; a tela não é testada, a verificação é manual e **ainda não foi feita**.)*
+- [ ] Na Sprint, visão **Por status**: arrastar um card para uma etapa que o projeto dele não tem mostra o aviso e o card fica onde estava; Parado por Pendências e Inviabilizado pedem o motivo; Finalizado pede confirmação; card com dado faltando não se move e o aviso lista o que falta; card finalizado, inviabilizado ou de sprint finalizada não arrasta. Com tudo preenchido, o card **se move** (da 5.2.0 à 5.5.2 era recusado sempre; coberto por `tests_quadro_da_sprint`). *(Decisão coberta por `lib/arrastoPorStatus.test.ts`; a tela não é testada, a verificação é manual e **ainda não foi feita**.)*
 - [ ] No projeto aberto com "Todas as sprints", a foto de um card que seguiu para outra sprint só leva "Atrasado" se o prazo vencia **antes do fechamento da sprint da foto**; card entregue no prazo não aparece atrasado ao lado da própria foto. Filtrar por responsável não deixa card de outra pessoa na coluna, e a foto não arrasta. *(Regra coberta por `lib/dateUtils.test.ts` e `lib/projetoAberto.test.ts`; a tela é verificada à mão e **ainda não foi**.)*
 - [ ] Abrir um projeto pela Sprint mostra o filtro de Sprint já na sprint atual; o X mostra todas, e mover um card depois não desfaz essa escolha.
 - [ ] No projeto aberto, **"Todas as sprints" mostra cada card uma vez** (sem a cópia antiga ao lado da versão atual); filtrando por uma sprint aparece a versão dele naquela sprint, e só nela. A abertura pede ao servidor só a sprint do filtro. *(Regra do servidor coberta por `tests_cards_por_sprint`; a tela é verificada à mão e **ainda não foi**.)*
 - [ ] A página de Prioridades abre (dia e semana) com cards de vários devs, e o número de consultas ao banco não cresce com o número de cards. *(Coberto: `projects.tests_prioridades_view`.)*
+- [ ] Escolher ou trocar o Contato preenche o Solicitante com o setor dele, que continua editável; limpar o Contato não limpa o Solicitante, e abrir um card não o altera. *(Regra de casar o setor coberta por `lib/setorDoContato.test.ts`; a tela é manual.)*
 - [ ] Solicitante e Contato vêm do Portal; com o Portal fora do ar, o formulário usa a **última lista que deu certo** e avisa a data; sem nenhuma cópia, devolve 503. O Contato carrega 20 por vez ao rolar e **nenhuma resposta traz CPF, nascimento ou e-mail**. *(Coberto: `formularios.tests_portal_catalogo`; a rolagem é manual.)*
 - [ ] Cada campo alterado de um card grava uma linha no log, com antes, depois, autor e tipo de data (real, prevista ou nenhum para o Prazo para o Solicitante). *(Coberto: `projects.tests_log_mudancas`.)*
 - [ ] **Nenhum campo novo do `Card` escapa do log**: o teste compara o modelo inteiro contra o que o log cobre e falha até alguém decidir. *(Coberto: `test_nenhum_campo_novo_do_card_escapa_do_log`.)*
@@ -184,6 +185,40 @@
 - [ ] Uma demanda pode ser **aceita** (vira trabalho) ou **recusada**.
 - [ ] Recusar **não apaga**: ela sai das contagens de trabalho em aberto e continua no histórico. *(Coberto: `tests_recusar_demanda`.)*
 - [ ] O projeto de descartados nasce marcado como sistêmico na primeira recusa.
+- [ ] Demanda nova sem Solicitante, Contato ou com prioridade da escala antiga é recusada. *(Coberto: `tests_aprovacoes`; v5.6.0.)*
+- [ ] Aceitar mostra quando cada dev fica livre e cria um ou mais cards. *(Servidor coberto em `apps.transformacao.tests`; a tela é manual; v5.6.0.)*
+
+### Transformação Digital *(v5.6.0)*
+
+As regras do servidor estão cobertas em `apps.transformacao.tests` e `tests_acompanhamento`; as contas da tela, em `src/lib/transformacao.test.ts` e `src/lib/visaoGeral.test.ts`. A interface é manual: foi percorrida em 30/12/2026 num **banco de teste** com 16 cards fictícios, e **não** com os cards reais nem em produção.
+
+- [ ] Pular a Triagem mostra tudo o que falta e não move o card. *(CA-01.)*
+- [ ] As notas geram a pontuação, sugerem a prioridade e liberam a Fila. *(CA-02.)*
+- [ ] Com a descoberta cheia, ninguém sai da Fila, nem com dois pedidos ao mesmo tempo. *(CA-03.)*
+- [ ] Card bloqueado não avança, mas volta e pode ser inviabilizado. *(CA-04.)*
+- [ ] Item do checklist em "Parcial" segura a Passagem para Dev; desconsiderar exige justificativa. *(CA-05 e CA-13.)*
+- [ ] Do aceite ao Valor confirmado, com o desvio entre estimado e medido. *(CA-10.)*
+- [ ] Os números da Visão geral batem com a lista que cada um abre. *(CA-11.)*
+- [ ] Revisão de 30 e de 90 dias aparece no dia certo e some quando as horas são medidas.
+- [ ] Os lembretes saem uma vez por situação, mesmo com a tarefa rodando duas vezes no dia; um card com defeito não cala os outros.
+- [ ] Todo campo da TD tem coluna e filtro na tela Cards; valor inválido no filtro é ignorado.
+- [ ] Nova demanda exige Solicitante, Contato, Nome, Descrição e Tipo de retorno, e avisa os donos do projeto da TD (sem dono, quem tem a permissão). *(CA-12.)*
+- [ ] Confirmar a passagem cria a demanda em Aprovações com os campos preenchidos. *(CA-06.)*
+- [ ] Aceita em dois cards, os dois nascem na sprint e no projeto escolhidos, vinculados e com os campos herdados. *(CA-07.)*
+- [ ] O primeiro card que começa leva a TD a Em Desenvolvimento; todos concluídos, a Homologação, com aviso. Vale também para mudança de coluna em massa. *(CA-08.)*
+- [ ] Recusar exige motivo e devolve o card a Em Especificação (ou à Triagem, se foi direto). *(CA-09.)*
+- [ ] Voltar ou inviabilizar o card antes da resposta tira a demanda de Aprovações.
+- [ ] Um defeito na TD não impede o dev de mover o próprio card.
+- [ ] A correção nasce como Bug, vinculada, e não segura o Implantado.
+- [ ] Apagar o último card dos devs em aberto registra quem apagou na timeline da TD e a leva a Homologação. Apagar o card da TD, ou a demanda à espera de resposta, é recusado até para o administrador.
+- [ ] Os links do card da TD só aceitam endereço `http://` ou `https://`, entram na timeline e aparecem na conferência da passagem.
+- [ ] Os cards da TD não mudam indicadores nem painel dos devs.
+- [ ] O card do dev e a demanda mostram "Card da TD", que abre a origem. *(Manual.)*
+- [ ] Sem `manage_transformacao_digital` a pessoa vê tudo e não altera nada, por rota nenhuma.
+- [ ] Os cards da TD não aparecem dentro de sprint, e aparecem na tela **Cards** com filtros e colunas próprios.
+- [ ] Um item faltando em "Próxima etapa" leva até o campo. *(Manual.)*
+- [ ] Arrastar para outra fase, soltando na faixa do topo, move o card ou diz o que falta. *(Manual.)*
+- [ ] Link antigo de card da TD, por sprint ou por projeto, e notificação abrem o card na tela nova. *(Manual.)*
 
 ### Score
 

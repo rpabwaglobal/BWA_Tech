@@ -116,6 +116,7 @@ INSTALLED_APPS = [
     'apps.formularios',
     'apps.reports',
     'apps.feedbacks',
+    'apps.transformacao',
 ]
 
 MIDDLEWARE = [
@@ -566,6 +567,12 @@ CELERY_BEAT_SCHEDULE = {
         # Madrugada, junto das demais limpezas. No-op enquanto
         # FEEDBACK_RETENCAO_DIAS for 0.
         'schedule': crontab(hour=3, minute=45),
+    },
+    'transformacao-enviar-lembretes': {
+        'task': 'transformacao.enviar_lembretes',
+        # Uma vez por dia, às 8h05 (Brasília): pendência bloqueante, card parado e revisões
+        # de ganho avisam o Líder TD no sino. Cada situação avisa uma vez só.
+        'schedule': crontab(hour=8, minute=5),
     },
 }
 

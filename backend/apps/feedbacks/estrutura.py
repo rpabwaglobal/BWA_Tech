@@ -170,8 +170,8 @@ def garantir_estrutura_monitoramento(supervisor=None):
       - setor   -> `codename` do setor TÉCNICO do fluxo. NÃO é `sem_setor`: ver
                    o comentário de `SETOR_MONITORAMENTO_CODENAME`, que é a
                    correção de um vazamento dormente de visibilidade.
-      - sprint  -> `is_system=True` É a chave. Ela diz a verdade: existe NO
-                   MÁXIMO UMA sprint sistêmica.
+      - sprint  -> `is_system=True`, tirando a da Transformação Digital, que se
+                   identifica por `Project.fluxo`. Fora ela, só existe esta.
       - projeto -> "o único projeto da sprint sistêmica". Nunca o NOME: este
                    projeto abandonou o casamento por nome de propósito (ver o
                    comentário de `Project.is_system`).
@@ -198,28 +198,33 @@ def garantir_estrutura_monitoramento(supervisor=None):
 
     agora = timezone.now()
     with transaction.atomic():
-        sprint, _ = Sprint.objects.get_or_create(
-            is_system=True,
-            defaults={
-                'nome': NOME_SPRINT_SISTEMICA,
-                'data_inicio': agora,
-                'fechamento_em': agora + timedelta(days=DURACAO_DIAS_SISTEMICA),
-                'duracao_dias': DURACAO_DIAS_SISTEMICA,
-                'supervisor': supervisor,
+        # A Transformação Digital tem a sprint sistêmica DELA: sem tirá-la da
+        # busca, o `get` acharia duas e o motor pararia (em silêncio, porque quem
+        # chama embrulha tudo em try/except).
+        sprint = (Sprint.objects.filter(is_system=True)
+                  .exclude(projects__fluxo='transformacao_digital')  # sprint-do-projeto: a sprint fixa da TD
+                  .order_by('id').first())
+        if sprint is None:
+            sprint = Sprint.objects.create(
+                is_system=True,
+                nome=NOME_SPRINT_SISTEMICA,
+                data_inicio=agora,
+                fechamento_em=agora + timedelta(days=DURACAO_DIAS_SISTEMICA),
+                duracao_dias=DURACAO_DIAS_SISTEMICA,
+                supervisor=supervisor,
                 # O SETOR TÉCNICO DO FLUXO (ver o comentário da constante lá em
                 # cima), e não um setor real nem o balde `sem_setor`: em
                 # `scope_cards`, o termo `Q(setor_id__in=setores)` entregaria
                 # todos os feedbacks da empresa a quem quer que seja dono deste
                 # setor. Aqui ninguém é — e quem precisa ver entra pelo
                 # compartilhamento por card que `_gerar_pedido_do_card` cria.
-                'setor': setor,
+                setor=setor,
                 # `finalizada=False` PARA SEMPRE: se virar True,
                 # `_sprint_efetivamente_fechada` torna todo card de feedback
                 # "edição restrita" e `_sprint_is_active` desliga o realtime do
                 # board.
-                'finalizada': False,
-            },
-        )
+                finalizada=False,
+            )
 
         projeto, _ = Project.objects.get_or_create(
             sprint=sprint,

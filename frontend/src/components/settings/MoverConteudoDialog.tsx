@@ -177,7 +177,7 @@ export function MoverConteudoDialog({ destino, setores, open, onOpenChange, onMo
       // ficam visíveis só para quem entregou, via compartilhamento por card;
       // dar a ele um setor real entregaria o feedback de TODA a empresa ao time
       // daquele setor. Como é irreversível na prática, é melhor não oferecer.
-      .filter((p) => !isProjetoMonitoramento(p))
+      .filter((p) => !p.fluxo && !isProjetoMonitoramento(p))
       .filter((p) => p.setor !== destino.codename)
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
     [projetos, destino.codename],

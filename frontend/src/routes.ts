@@ -16,6 +16,8 @@ export const ROUTES = {
   projetos: '/projetos',
   cards: '/cards',
   capacidade: '/capacidade',
+  transformacao: '/transformacao-digital',
+  transformacaoCard: (cardId: string) => `/transformacao-digital?card=${cardId}`,
   projeto: (projectId: string) => `/projeto/${projectId}`,
   projetoCard: (projectId: string, cardId: string) => `/projeto/${projectId}/card/${cardId}`,
   prioridades: '/prioridades',

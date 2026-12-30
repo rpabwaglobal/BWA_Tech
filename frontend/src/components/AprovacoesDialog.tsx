@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AceitarDemanda } from '@/components/AceitarDemanda';
+import { OrigemNaTD } from '@/components/transformacao/DadosDaTD';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -12,8 +14,8 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { usePendencias } from '@/hooks/usePendencias';
 import { EVENTO_ABRIR_APROVACOES, filasQueAvalia } from '@/lib/aprovacoes';
-import { projetoNaSprint } from '@/lib/projetoSprint';
 import { ehSoDia, rotuloDaData } from '@/lib/datasTravadas';
+import { projetoNaSprint } from '@/lib/projetoSprint';
 import { ROUTES } from '@/routes';
 import { CardsDoDevDaSolicitacao } from '@/components/CardsDoDevDaSolicitacao';
 import { Input } from '@/components/ui/input';
@@ -24,6 +26,7 @@ import { cardService } from '@/services/cardService';
 import { demandaProcessosService } from '@/services/demandaProcessosService';
 import { projectService, type Project } from '@/services/projectService';
 import { sprintService, type Sprint } from '@/services/sprintService';
+import { transformacaoService, type OrigemTD } from '@/services/transformacaoService';
 
 const ABAS: { chave: AbaDeAprovacao; rotulo: string }[] = [
   { chave: 'demandas', rotulo: 'Demandas a avaliar' },
@@ -44,8 +47,11 @@ const formatarData = (campo: string | undefined, iso?: string | null) =>
 const SELECT =
   'h-9 rounded-md border border-[var(--color-input)] bg-[var(--color-background)] px-2 text-sm';
 
-/** Aceitar uma demanda é dizer em que sprint e projeto ela vira trabalho. */
-function AceitarDemanda({
+/**
+ * Sprint e projeto da demanda de PROCESSOS. O resto se preenche no formulário de card, que é
+ * onde ela é aceita; por isso não usa o `AceitarDemanda`, que já cria os cards.
+ */
+function EscolherDestino({
   onAceitar,
   onCancelar,
 }: {
@@ -147,6 +153,18 @@ export function AprovacoesDialog() {
   const [erro, setErro] = useState('');
   const { pendencias, carregando, recarregar } = usePendencias(open);
 
+  // As demandas que vieram da Transformação Digital, com os dados do card de lá.
+  const [origens, setOrigens] = useState<Record<string, OrigemTD[]>>({});
+  const idsDasDemandas = pendencias.demandas.map((c) => c.id).join(',');
+  useEffect(() => {
+    if (!open || !idsDasDemandas) return;
+    let ativo = true;
+    transformacaoService.origem(idsDasDemandas.split(','))
+      .then((r) => ativo && setOrigens(r))
+      .catch(() => undefined);
+    return () => { ativo = false; };
+  }, [open, idsDasDemandas]);
+
   useEffect(() => {
     const abrir = (e: Event) => {
       const pedida = (e as CustomEvent<{ aba?: AbaDeAprovacao }>).detail?.aba;
@@ -179,13 +197,26 @@ export function AprovacoesDialog() {
     await recarregar();
   };
 
+  /** Recusa que exige motivo. A falha é de propósito: `executar` mostra o texto e deixa o campo aberto. */
+  const comMotivo = (enviar: (motivo: string) => Promise<unknown>): Promise<unknown> => {
+    const motivo = motivoRecusa.trim();
+    return motivo
+      ? enviar(motivo)
+      : Promise.reject({ response: { data: { detail: 'Informe o motivo da recusa.' } } });
+  };
+
   /** Recusar pede um segundo clique: não há como desfazer pela tela. */
   const decisao = (chave: string, aprovar: () => void, recusar: () => Promise<unknown>, rotulo = 'Aprovar') => (
     <>
       <Button
         size="sm"
         variant="outline"
-        onClick={() => (recusando === chave ? void executar(recusar) : setRecusando(chave))}
+        onClick={() => {
+          if (recusando === chave) return void executar(recusar);
+          // O motivo digitado para outro pedido não pode ir junto com este.
+          setMotivoRecusa('');
+          setRecusando(chave);
+        }}
       >
         {recusando === chave ? 'Confirmar recusa' : 'Recusar'}
       </Button>
@@ -235,7 +266,9 @@ export function AprovacoesDialog() {
             {aba === 'demandas' &&
               (pendencias.demandas.length === 0
                 ? vazio('Não há demandas para serem avaliadas.')
-                : pendencias.demandas.map((card) => (
+                : pendencias.demandas.map((card) => {
+                  const daTD = origens[String(card.id)]?.[0];
+                  return (
                     <Linha
                       key={card.id}
                       titulo={card.nome}
@@ -244,7 +277,9 @@ export function AprovacoesDialog() {
                           ? decisao(
                               `demanda-${card.id}`,
                               () => setAceitando(String(card.id)),
-                              () => cardService.recusarDemanda(card.id),
+                              () => (daTD
+                                ? comMotivo((motivo) => cardService.recusarDemanda(card.id, motivo))
+                                : cardService.recusarDemanda(card.id)),
                               'Aceitar',
                             )
                           : null
@@ -258,6 +293,7 @@ export function AprovacoesDialog() {
                         <Badge variant="outline">{card.tipo_display || card.tipo}</Badge>
                         <Badge variant="outline">{card.prioridade_display || card.prioridade}</Badge>
                       </div>
+                      {daTD && <div className="mt-2"><OrigemNaTD origem={daTD} /></div>}
                       {card.descricao && (
                         <button
                           type="button"
@@ -281,20 +317,25 @@ export function AprovacoesDialog() {
                       )}
                       {aceitando === String(card.id) && (
                         <AceitarDemanda
+                          card={card}
                           onCancelar={() => setAceitando(null)}
-                          onAceitar={(sprintId, projetoId) =>
-                            executar(() =>
-                              cardService.update(card.id, {
-                                projeto: projetoId,
-                                status: 'a_desenvolver',
-                                na_sprint: sprintId,
-                              }),
-                            )
-                          }
+                          projetoSugerido={daTD?.projeto_sugerido}
+                          exigeResponsavel={!!daTD}
+                          onAceitar={(aceite) => executar(() => cardService.aceitarDemanda(card.id, aceite))}
+                        />
+                      )}
+                      {daTD && recusando === `demanda-${card.id}` && (
+                        <Input
+                          className="mt-2"
+                          autoFocus
+                          placeholder="Motivo da devolução (obrigatório)"
+                          value={motivoRecusa}
+                          onChange={(e) => setMotivoRecusa(e.target.value)}
                         />
                       )}
                     </Linha>
-                  )))}
+                  );
+                }))}
 
             {aba === 'processos' &&
               (pendencias.processos.length === 0
@@ -338,7 +379,7 @@ export function AprovacoesDialog() {
                         />
                       )}
                       {aceitando === `processo-${demanda.id}` && (
-                        <AceitarDemanda
+                        <EscolherDestino
                           onCancelar={() => setAceitando(null)}
                           // Abre o formulário de card do projeto, preenchido; a demanda só é
                           // aceita quando o card for salvo.
@@ -365,15 +406,7 @@ export function AprovacoesDialog() {
                           ? decisao(
                               `data-${req.id}`,
                               () => void executar(() => cardDateChangeRequestService.approve(req.id)),
-                              () => {
-                                // Falha de propósito: o `executar` mostra o texto e deixa o campo aberto.
-                                if (!motivoRecusa.trim()) {
-                                  return Promise.reject({
-                                    response: { data: { detail: 'Informe o motivo da recusa.' } },
-                                  });
-                                }
-                                return cardDateChangeRequestService.reject(req.id, motivoRecusa.trim());
-                              },
+                              () => comMotivo((motivo) => cardDateChangeRequestService.reject(req.id, motivo)),
                             )
                           : <Badge variant="secondary">Somente avaliadores</Badge>
                       }

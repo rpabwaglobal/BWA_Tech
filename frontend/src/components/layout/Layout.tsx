@@ -18,6 +18,7 @@ const pageTitlesExact: Record<string, string> = {
   [ROUTES.sprintGerenciar]: 'Gerenciar Sprints',
   [ROUTES.cards]: 'Cards',
   [ROUTES.capacidade]: 'Capacidade',
+  [ROUTES.transformacao]: 'Transformação Digital',
   [ROUTES.pessoas]: 'Pessoas',
   [ROUTES.prioridades]: 'Prioridades',
   [ROUTES.meusAfazeres]: 'Meus Afazeres',

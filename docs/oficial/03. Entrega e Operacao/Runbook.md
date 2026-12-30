@@ -140,6 +140,8 @@ Se aparece em outra máquina, é do lado do cliente. Os arquivos são servidos c
 
 O aplicativo é um PWA com service worker. Uma máquina pode ficar com metade da versão velha e metade da nova. Fechar e reabrir o navegador resolve.
 
+**O build falha com "Assets exceeding the limit"?** O arquivo principal do frontend passou dos 2 MiB que o PWA guarda. Aconteceu ao preparar a 5.6.0; a saída foi baixar a tela Transformação Digital só quando ela é aberta (`lazy` em `App.tsx`). Sobraram cerca de 90 KB: a próxima tela grande deve seguir o mesmo caminho, em vez de aumentar o limite. Se alguém estiver com o app aberto durante uma publicação, a tela sob demanda recarrega a página sozinha para pegar a versão nova.
+
 ### O banco não sobe depois de reiniciar a VPS
 
 **Desde 19/10/2026 `db` e `redis` têm `restart: unless-stopped` no compose** (commit `6048142`), então este quadro não deve se repetir num reinício normal. O procedimento abaixo continua valendo para o caso em que os dois containers tenham sido parados à mão (`docker stop`, ou `docker compose down`): `unless-stopped` **não** os religa depois de uma parada explícita.
@@ -189,6 +191,32 @@ Há migrações que alteram dados existentes (avisos antigos marcados como lidos
 9. Limpeza: apague o CSV do servidor e do container, e remova do `authorized_keys` da VPS a chave usada só para o backup.
 
 **Como foi em 15/12/2026:** `0083` com 232 -> 45 cadastros (45 projetos e 2.679 cards depois); 12 avisos de data enviados; histórico com 2.016 cards únicos e 2.436 fotos de sprint, com 1 par recusado (2076 -> 2217); `empurrar_atrasos` em ensaio com 0 cards.
+
+### Publicar a Transformação Digital (versão 5.6.0)
+
+O deploy só cria tabelas e a permissão. **Os cards da TD só mudam de lugar quando alguém roda o comando abaixo.** Até lá a tela abre vazia, com um aviso, e o projeto antigo segue funcionando na sprint.
+
+1. Backup do banco. O comando não tem volta automática.
+2. Conceder **Gerenciar a Transformação Digital** ao Líder TD, em Configurações. Nenhum cargo recebe sozinho; admin já tem.
+3. Simular e ler o relatório inteiro:
+
+```bash
+# sem --aplicar só simula: faz tudo numa transação e a desfaz
+python manage.py migrar_transformacao_digital --projeto ID --dono usuario --vinculo CARD_TD:CARD_DEV
+python manage.py migrar_transformacao_digital --projeto ID --dono usuario --vinculo CARD_TD:CARD_DEV --aplicar
+```
+
+- `--dono` e `--segundo-dono` (opcionais) são quem recebe o aviso de demanda nova. Sem dono, o aviso vai para todos que têm a permissão.
+- `--vinculo` liga o card da TD ao card dos devs, e pode repetir. **"Concluído" no quadro antigo vira Em Desenvolvimento**, porque lá queria dizer "especificação entregue"; sem vínculo, o card não consegue sair dessa etapa. Se os cards dos devs já tiverem terminado, ele segue sozinho para Homologação.
+- "Parado por Pendências" volta para a etapa anterior, com bloqueio registrado.
+- Uma coluna que o comando não conhece **para tudo**; decida com `--etapa CARD:ETAPA`.
+- Nenhuma notificação é enviada, salvo a de "cards dos devs concluídos" de quem já for para Homologação.
+
+4. Em **Etapas e regras**, escolher o **Contato da TD** (a pessoa precisa existir no Portal). Sem ele, nenhum card passa para os devs.
+5. Conferir que o projeto **Sugestões** existe e não está arquivado: é a fila onde a passagem cria a demanda.
+6. Conferir que o worker e o beat do Celery foram recriados no deploy: os lembretes ao Líder TD saem deles, todo dia às 8h05. **Na primeira manhã pode vir uma leva**, porque tudo que já está vencido avisa de uma vez; depois, só o que vencer.
+
+Ensaiado em 30/12/2026 numa cópia do banco de desenvolvimento, com um card real e cinco criados para o ensaio. **Ainda não foi rodado em produção.**
 
 ### Montar o histórico de sprints dos cards antigos
 

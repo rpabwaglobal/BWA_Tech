@@ -14,6 +14,9 @@ const PRIORITY_BASE_COLORS: Record<string, string> = {
   demais_pedidos: '#acd89b',
 };
 
+/** A cor crua da prioridade, para gráfico. Sem prioridade, um cinza claro. */
+export const corDaPrioridade = (prioridade: string) => PRIORITY_BASE_COLORS[prioridade] ?? '#c9c4d1';
+
 export function getPriorityColor(prioridade: string): string {
   switch (prioridade) {
     case 'baixa':
