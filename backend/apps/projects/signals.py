@@ -441,6 +441,13 @@ def card_created_or_updated(sender, instance, created, **kwargs):
         actor = getattr(instance, '_request_user', None)
         broadcast_kanban_changed(instance, actor_user_id=actor.id if actor else None)
     else:
+        # A virada MOVE o card (RF9), então ela chega aqui como edição. Não é
+        # edição de ninguém: sem este retorno, cada card pendente avisa o
+        # responsável e o gerente com um "Card Atualizado" sem mudança alguma.
+        # Quem conta a transferência é a linha do tempo do card.
+        if getattr(instance, '_from_sprint_replication', False):
+            return
+
         # Card atualizado - verificar se o status mudou (card movido)
         old_status = None
         if hasattr(instance, '_previous_status'):

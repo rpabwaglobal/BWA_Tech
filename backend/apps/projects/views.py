@@ -1736,16 +1736,17 @@ class CardViewSet(CompartilhamentoSetorMixin, viewsets.ModelViewSet):
             return response
         # Só na última página, para não repetir a cada uma.
         if isinstance(response.data, dict) and response.data.get('next') is None:
-            # Só quem está noutro projeto: o que continua neste já aparece ao vivo.
-            # Com `?sprint=`, só os retratos DESSA sprint: o filtro vale para os dois tipos
-            # de linha, senão os retratos de todas as sprints vazariam para a lista.
-            sprint = request.query_params.get('sprint', '')
+            # Sem `?sprint=`, só quem está noutro projeto: o que continua neste já
+            # aparece ao vivo. Com `?sprint=`, quem seguiu está noutra sprint e NÃO
+            # vem ao vivo, então o retrato entra mesmo no mesmo projeto; e só os
+            # DESSA sprint, senão os de todas as sprints vazariam para a lista.
+            sprint =request.query_params.get('sprint', '')
             filtro = {'projeto_id': int(projeto)}
             if sprint.isdigit():
                 filtro['sprint_id'] = int(sprint)
             retratos = [
                 c for c in cards_que_seguiram(self.get_queryset(), **filtro)
-                if c.projeto_atual_id != int(projeto)
+                if sprint.isdigit() or c.projeto_atual_id != int(projeto)
             ]
             if not sprint.isdigit():
                 retratos = _so_o_ultimo_retrato_de_cada_card(retratos)

@@ -15,7 +15,9 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import SetorCatalogo
-from apps.projects.models import Card, CardSprintHistorico, CardStatus, Project, Sprint
+from apps.projects.models import (
+    Card, CardSprintHistorico, CardStatus, Notification, NotificationType, Project, Sprint,
+)
 from apps.projects.services import finalizar_sprint_replicacao
 
 User = get_user_model()
@@ -64,6 +66,39 @@ class CardsPorSprintTests(APITestCase):
         self.assertEqual(self._nomes(f'sprint={self.nova.pk}'), [('pendente', None)])
         self.assertEqual(
             self._nomes(f'sprint={self.velha.pk}'), [('entregue na velha', None)])
+
+    def test_sprint_fechada_mostra_quem_seguiu_no_mesmo_projeto(self):
+        """O caso comum da virada: o card muda de sprint e continua no mesmo projeto.
+
+        Com `?sprint=` ele não vem como linha viva (já está na outra sprint), então
+        só o retrato o mantém no quadro da sprint fechada.
+        """
+        self._card('entregue', CardStatus.FINALIZADO)
+        self._card('pendente', CardStatus.EM_DESENVOLVIMENTO)
+        finalizar_sprint_replicacao(self.velha, criado_por_user=self.admin)
+
+        todos = '&incluir_passagens=1'
+        self.assertEqual(
+            self._nomes(f'sprint={self.velha.pk}{todos}'),
+            [('entregue', None), ('pendente', 'Nova')])
+        self.assertEqual(self._nomes(f'sprint={self.nova.pk}{todos}'), [('pendente', None)])
+        # Sem filtro de sprint o card vivo já aparece: o retrato não o repete.
+        self.assertEqual(self._nomes(todos), [('entregue', None), ('pendente', None)])
+
+    def test_virada_nao_notifica_card_atualizado(self):
+        """Mover o card de sprint não é edição de ninguém."""
+        dev = User.objects.create_user(
+            username='dev_cps', email='dev.cps@example.com', password='x' * 12)
+        Project.objects.filter(pk=self.projeto.pk).update(gerente_atribuido=self.admin)
+        Card.objects.create(
+            nome='pendente', projeto=Project.objects.get(pk=self.projeto.pk),
+            status=CardStatus.EM_DESENVOLVIMENTO, criado_por=self.admin, responsavel=dev)
+        antes = Notification.objects.filter(tipo=NotificationType.CARD_UPDATED).count()
+
+        finalizar_sprint_replicacao(self.velha, criado_por_user=self.admin)
+
+        self.assertEqual(
+            Notification.objects.filter(tipo=NotificationType.CARD_UPDATED).count(), antes)
 
     def test_retrato_so_aparece_na_sprint_dele(self):
         """O card que mudou de projeto deixa o retrato no antigo, na sprint em que estava."""

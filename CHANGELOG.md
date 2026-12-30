@@ -100,6 +100,15 @@ antes de reverter, e reverta a migração antes do código.
 
 ---
 
+## 5.5.2
+
+Data: 29/12/2026 · migração de banco: **não**
+
+**O que mudou para quem usa**
+
+- O projeto aberto numa sprint encerrada volta a mostrar os cards que seguiram para a sprint seguinte, como estavam ao sair. Antes eles sumiam desse quadro, embora aparecessem na tela da sprint.
+- A virada de sprint não envia mais o aviso "Card Atualizado", sem mudança nenhuma, para o responsável e o gerente de cada card pendente.
+
 ## 5.5.1
 
 Data: 29/12/2026 · migração de banco: **não**

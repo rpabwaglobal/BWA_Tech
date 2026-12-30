@@ -66,6 +66,8 @@
 - [ ] Criar um projeto de nome já existente no setor traz o mesmo cadastro. *(Coberto: `tests_projeto_sprint`.)*
 - [ ] Apagar a sprint nova devolve o projeto à anterior, sem apagá-lo. *(Coberto: `tests_projeto_sprint`.)*
 - [ ] A sprint fechada mostra **o mesmo** quadro, contagens e listas de relatório que mostrava antes de virar, mesmo depois de o card avançar na sprint nova. *(Coberto: `tests_replicacao_sprint`; o quadro e as contagens também foram comparados numa simulação sobre a cópia da produção.)*
+- [ ] O projeto aberto com o filtro numa sprint fechada mostra também os cards que seguiram **no mesmo projeto**. *(Coberto: `tests_cards_por_sprint`; conferido numa simulação sobre a cópia da produção de 29/12/2026.)*
+- [ ] A virada não notifica "Card Atualizado": mover o card não é edição de ninguém. *(Coberto: `tests_cards_por_sprint`.)*
 - [ ] Na sprint fechada, o card que seguiu aparece marcado com o nome da sprint de destino e abre só para leitura, com atalho para o card atual. *(Manual.)*
 - [ ] O card mostra o histórico das sprints por onde passou, e a timeline marca o fim de cada uma. *(Manual na tela.)*
 - [ ] Reabrir um concluído não o tira da sprint em que concluiu.
